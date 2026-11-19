@@ -531,6 +531,20 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- Results change: `omega` sizes the predictor's split of the vertical
+  velocity into an explicit and an implicit part for the step the
+  predictor takes, `(1 - AM3_crv) dt` = 5/6 `dt` (`lf_am3_weights`),
+  instead of `0.6 dt`, as UCLA ROMS `main` does since ucla-roms#468
+  (87c8583c; upstream CESR-lab/ucla-roms 9684929). Before, the explicit
+  part's Courant number in the predictor could reach (5/6)/0.6 = 1.39
+  instead of `cu_max` = 1. Where the vertical Courant number
+  `dt |W| / dz` stays below about 0.7 the change is at rounding level;
+  above it, over steep topography and in strong vertical flows, more of
+  the predictor's vertical advection is implicit. At long time steps the
+  old split could make the predictor unstable in strong-`w` columns: on
+  MiniPac at `dt` = 900 s the GPU differed from UCLA ROMS `main` by
+  0.13 degC in temperature after one step, and with the change it
+  agrees with it to rounding.
 
 ## Numerics
 
