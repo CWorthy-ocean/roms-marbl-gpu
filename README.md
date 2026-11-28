@@ -1091,6 +1091,8 @@ v0.1.2-beta, bit for bit.
 The GPU model implements one configuration of UCLA ROMS, the one in common
 use with MARBL; other CPU options are not available. In ROMS terms:
 
+- Spherical curvilinear grids (`&grid_settings spherical`, `curvgrid` at their default `.true.`)
+- Momentum advection and Coriolis (`&numerics_settings uv_adv`, `uv_cor` at their default `.true.`)
 - SM09 s-coordinate, Shchepetkin pressure-gradient scheme
 - Split nonlinear equation of state (`&numerics_settings eos = 'nonlinear'`, the default)
 - LF-AM3 predictor / corrector time stepping
@@ -1098,7 +1100,7 @@ use with MARBL; other CPU options are not available. In ROMS terms:
 - Thickness-aware C4 predictor / U3 corrector vertical advection
 - UPSTREAM_TS horizontal tracer advection; `&numerics_settings upstream_ts_land_curv` (default `.false.`, as UCLA ROMS) drops the curvature term at faces next to land
 - LMD94 interior mixing and KPP surface and bottom boundary layers (SMOOTH_RIG, INT_AT_RHO_POINTS, SMOOTH_HBL, Jwt=1): `&vertical_mixing_settings` `lmd_mixing`, `lmd_kpp`, `lmd_bkpp`, `lmd_nonlocal`, `lmd_rimix` at their default `.true.`
-- Not available (the run stops): NHMG, isoneutral advection (`adv_isoneutral`), parabolic splines (`parabolic_splines`), the linear equation of state (`eos = 'linear'`), any LMD setting turned off, convective mixing (`lmd_convec`)
+- Not available (the run stops): NHMG, isoneutral advection (`adv_isoneutral`), parabolic splines (`parabolic_splines`), the linear equation of state (`eos = 'linear'`), any LMD setting turned off, convective mixing (`lmd_convec`), `spherical`, `curvgrid`, `uv_adv` or `uv_cor` turned off
 
 ## BGC tracer subcycling
 
