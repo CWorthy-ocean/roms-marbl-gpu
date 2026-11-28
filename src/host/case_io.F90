@@ -135,8 +135,8 @@ contains
     namelist /pio_settings/ parallel_io, pio_stride, pio_direct_read
     namelist /param_settings/ np_xi, np_eta, llm, mmm, nz, n, &
                               nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor, salinity, mpi_masking
-    logical :: ana_grid, ana_initial
-    namelist /grid_settings/ grdname, ana_grid
+    logical :: ana_grid, ana_initial, spherical, curvgrid
+    namelist /grid_settings/ grdname, ana_grid, spherical, curvgrid
     namelist /initial_conditions/ inifile, ininame, nrrec, ana_initial
     namelist /simulation_name_settings/ output_root_name, title
     namelist /ubind_settings/ ubind
@@ -159,6 +159,7 @@ contains
     akv_bak_in = 0.0_rp; akt_bak_in = 0.0_rp; rho0_in = 1025.0_rp
     grdname = ''; inifile = ''
     ana_grid = .false.; ana_initial = .false.
+    spherical = .true.; curvgrid = .true.   ! UCLA ROMS's defaults (its former cpp keys SPHERICAL, CURVGRID)
     title = 'roms_gpu'; output_root_name = './output'
 
     case_nml = trim(path)
@@ -204,6 +205,11 @@ contains
       write(*,'(a)') 'ERROR: GRID_SETTINGS ana_grid = .true.: analytical grids (ana_grid.h) are UCLA ROMS only;'// &
                      ' the GPU reads the grid from grdname'
       error stop 'read_namelist: ana_grid'
+    endif
+    if (.not. (spherical .and. curvgrid)) then   ! the GPU's grid is spherical and curvilinear
+      write(*,'(a,2l2)') 'ERROR: GRID_SETTINGS spherical, curvgrid =', spherical, curvgrid
+      write(*,'(a)') '  the GPU has spherical, curvilinear grids (both .true., the default); .false. is UCLA ROMS only'
+      error stop 'read_namelist: spherical, curvgrid'
     endif
 
     rewind(unit); read(unit, nml=initial_conditions, iostat=ios, iomsg=msg)
@@ -343,14 +349,17 @@ contains
     ! faces whose stencil touches land. adv_isoneutral, parabolic_splines and
     ! eos = 'linear' are UCLA ROMS only and stop the run; the GPU has the
     ! split nonlinear equation of state (UCLA ROMS's eos = 'nonlinear').
+    ! uv_adv and uv_cor (step 10d; default .true.): the GPU always has
+    ! momentum advection and Coriolis, and .false. stops the run.
     integer, intent(in) :: unit
     integer :: ios
     character(len=512) :: msg
-    logical :: adv_isoneutral, upstream_ts_land_curv, parabolic_splines
+    logical :: adv_isoneutral, upstream_ts_land_curv, parabolic_splines, uv_adv, uv_cor
     character(len=16) :: eos
-    namelist /numerics_settings/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, eos
+    namelist /numerics_settings/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, eos, uv_adv, uv_cor
     adv_isoneutral = .false.; upstream_ts_land_curv = .false.; parabolic_splines = .false.
     eos = 'nonlinear'
+    uv_adv = .true.; uv_cor = .true.
     rewind(unit)
     read(unit, nml=numerics_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'NUMERICS_SETTINGS')
@@ -375,6 +384,12 @@ contains
                      " ('nonlinear' or 'linear'; the GPU runs 'nonlinear')"
       error stop 'read_namelist: eos'
     end select
+    if (.not. (uv_adv .and. uv_cor)) then
+      write(*,'(a,2l2)') 'ERROR: NUMERICS_SETTINGS uv_adv, uv_cor =', uv_adv, uv_cor
+      write(*,'(a)') '  the GPU always has momentum advection and Coriolis (both .true., the default);'// &
+                     ' .false. is UCLA ROMS only'
+      error stop 'read_namelist: uv_adv, uv_cor'
+    endif
     land_curv_on = upstream_ts_land_curv
   end subroutine read_numerics_settings
 
