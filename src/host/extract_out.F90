@@ -63,6 +63,7 @@ module extract_out
 #endif
   use pflx_mod, only: calc_pflx, up, vp
   use halo_mod, only: halo_fill_2d
+  use formulas, only: pi
   implicit none
   private
   public :: read_extract_namelist, init_extract, wrt_extract
@@ -366,14 +367,28 @@ contains
   end subroutine set_coefs
 
   subroutine interp2_host(f, p0, np, out)
+    ! The CPU's interpolate_angle: the rho weights (set 1) applied to an
+    ! angle [radians], after writing the four corners within pi of the
+    ! first. A linear average across the +-pi wrap (179 and -179 degrees)
+    ! would give about 0 instead of 180. Corners already within pi of the
+    ! first are used unchanged.
     real(rp), WORK_ATTR intent(in) :: f(decomp%is:decomp%ie, decomp%js:decomp%je)
     integer, intent(in) :: p0, np
     real(rp), intent(out) :: out(np)
-    integer :: p, i, j
+    integer :: p, i, j, k
+    real(rp) :: a(4)
     do p = 1, np
       i = cxi(p0 + p, 1); j = cxj(p0 + p, 1)
-      out(p) = f(i, j) * cxc(p0 + p, 1, 1) + f(i + 1, j) * cxc(p0 + p, 2, 1) + &
-               f(i, j + 1) * cxc(p0 + p, 3, 1) + f(i + 1, j + 1) * cxc(p0 + p, 4, 1)
+      a(1) = f(i, j); a(2) = f(i + 1, j); a(3) = f(i, j + 1); a(4) = f(i + 1, j + 1)
+      do k = 2, 4
+        if (a(k) - a(1) > pi) then
+          a(k) = a(k) - 2 * pi
+        elseif (a(k) - a(1) < -pi) then
+          a(k) = a(k) + 2 * pi
+        endif
+      enddo
+      out(p) = a(1) * cxc(p0 + p, 1, 1) + a(2) * cxc(p0 + p, 2, 1) + &
+               a(3) * cxc(p0 + p, 3, 1) + a(4) * cxc(p0 + p, 4, 1)
     enddo
   end subroutine interp2_host
 
