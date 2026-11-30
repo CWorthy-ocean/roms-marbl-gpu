@@ -442,6 +442,14 @@ v0.1.2-beta, bit for bit.
   still has that key stops at the read.
 - History files name the salinity diffusivity `AKs`, as UCLA ROMS (before,
   `Aks`).
+- Child boundary data (`do_extract`): the parent velocities are rotated
+  into the child frame by the right angle where the parent grid angle
+  crosses +-pi near a child boundary (parent grids whose xi axis points
+  close to due west, polar grids). The parent angle at each boundary point
+  was a linear average of the four parent angles around it, which across
+  the wrap gives an angle up to 180 degrees off; the four are now made
+  consistent first, as in UCLA ROMS. Results where the angle does not wrap
+  do not change.
 
 ## Numerics
 
