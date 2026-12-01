@@ -115,14 +115,15 @@
 # case must set surf_frc_type = 'flux', and one without surface forcing
 # 'none'. The restoring switches need 'bulk'.
 #
-# File layout: &pio_settings parallel_io (default .true.), as UCLA ROMS after
-# 0.16.0 (there it goes with the build option make PIO=yes, which replaces
-# the cpp key PARALLEL_IO). .true. means joined files, the only layout the
-# GPU reads and writes; .false. (UCLA ROMS's per-rank files, its default
-# build) stops the run. The group is read in every run; pio_stride and
+# File layout: &pio_settings parallel_io, as UCLA ROMS after 0.16.0 (there
+# it goes with the build option make PIO=yes, which replaces the cpp key
+# PARALLEL_IO, and defaults to the build's value). .true. means joined files,
+# the only layout the GPU reads and writes, so it is the GPU's default, as in
+# a make PIO=yes build; .false. (UCLA ROMS's per-rank files, a build without
+# PIO) stops the run. The group is read in every run; pio_stride and
 # pio_direct_read (UCLA ROMS's PIO tuning) are read and ignored. UCLA ROMS's
-# template sets parallel_io = .false., so a namelist made from it must set
-# .true. (or drop the key) to run on the GPU.
+# template leaves parallel_io out, so a namelist made from it runs; one that
+# sets parallel_io = .false. must set .true. (or drop the key).
 #
 # MARBL on or off: &marbl_biogeochemistry_settings use_marbl (default .false.;
 # a missing group is .false.), as UCLA ROMS after 0.16.0 (there it goes with
@@ -149,7 +150,9 @@
 # Grid type, as UCLA ROMS after 0.16.0 (there they replace the cpp keys
 # SPHERICAL and CURVGRID): &grid_settings spherical and curvgrid (default
 # .true.) are read. The GPU's grids are spherical and curvilinear; .false.
-# stops the run.
+# stops the run. As UCLA ROMS, a grid file marked Cartesian (its variable
+# spherical = 'F') also stops the run; a grid file without the variable is
+# read as before (UCLA ROMS stops on it).
 #
 # Vertical mixing, as UCLA ROMS after 0.16.0 (there the logicals replace the
 # cpp keys LMD_MIXING, LMD_KPP, LMD_BKPP, LMD_NONLOCAL, LMD_RIMIX and
