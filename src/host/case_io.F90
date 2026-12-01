@@ -137,8 +137,10 @@ contains
 
     logical :: salinity, mpi_masking
     ! &pio_settings (UCLA ROMS): parallel_io says the files are joined, the
-    ! only layout the GPU reads and writes; pio_stride and pio_direct_read
-    ! tune UCLA ROMS's PIO and are read and ignored
+    ! only layout the GPU reads and writes; as in UCLA ROMS its default is the
+    ! build's (.true. here, as in a make PIO=yes build), so it can be left
+    ! out; pio_stride and pio_direct_read tune UCLA ROMS's PIO and are read
+    ! and ignored
     logical :: parallel_io
     integer :: pio_stride
     character(len=16) :: pio_direct_read
@@ -198,7 +200,7 @@ contains
     call nml_stop(ios, msg, 'PIO_SETTINGS')
     if (.not. parallel_io) then   ! UCLA ROMS: per-rank files (a build without make PIO=yes)
       write(*,'(a)') 'ERROR: PIO_SETTINGS parallel_io = .false.: per-rank (partitioned) files are UCLA ROMS only;'// &
-                     ' the GPU reads and writes joined files (parallel_io = .true., the default)'
+                     ' the GPU reads and writes joined files: set parallel_io = .true. (or leave it out)'
       error stop 'read_namelist: parallel_io'
     endif
     call read_periodic_settings(unit)
@@ -861,6 +863,7 @@ contains
     call frc_warm_start()
 
     call nc_open_read(case_grdname, ncid)
+    call check_grid_type(ncid)          ! a Cartesian grid file, or one without spherical, stops
     xi_rho = nc_dim_len(ncid, 'xi_rho')
     eta_rho = nc_dim_len(ncid, 'eta_rho')
     call set_grid_layout(ncid, i0, j0, nxi, neta)
@@ -1040,6 +1043,37 @@ contains
     call init_spn_output()            ! apply_sponge_tune + wrt_sponge: the _spn file (after init_bry: open sides)
     call wall_stamp('output init')
   end subroutine load_case
+
+  subroutine check_grid_type(ncid)
+    ! The grid file's variable spherical ('T' or 'F') must agree with
+    ! &grid_settings spherical, as UCLA ROMS's check_grid_type: the GPU's grids
+    ! are spherical (read_namelist stops on spherical = .false.), so a
+    ! Cartesian file ('F') stops here instead of running with f from lat_rho.
+    ! As in UCLA ROMS, a file without the variable, or with one that cannot be
+    ! read as a character (e.g. a netCDF-4 string), stops too.
+    integer, intent(in) :: ncid
+    character(len=1) :: c
+    logical :: found
+    if (.not. nc_has_var(ncid, 'spherical')) then
+      if (comm_rank() == 0) write(*,'(3a)') "ERROR: Cannot find variable 'spherical' within netCDF file '", &
+                                            trim(case_grdname), "'."
+      error stop 'load_case: grid file spherical'
+    endif
+    call nc_get_char_var(ncid, 'spherical', c, found)
+    if (.not. found) then
+      if (comm_rank() == 0) write(*,'(3a)') "ERROR: Cannot read variable 'spherical' from netCDF file ", &
+                                            trim(case_grdname), " (it must be a character, 'T' or 'F')."
+      error stop 'load_case: grid file spherical'
+    endif
+    if (c == 'F' .or. c == 'f') then
+      if (comm_rank() == 0) then
+        write(*,'(3a)') 'ERROR: the grid file ', trim(case_grdname), " is Cartesian (spherical = 'F'), but"
+        write(*,'(a)') '  GRID_SETTINGS spherical = .true. (the default): the GPU has spherical grids only;'// &
+                       ' Cartesian grids (spherical = .false.) are UCLA ROMS only'
+      endif
+      error stop 'load_case: grid file spherical'
+    endif
+  end subroutine check_grid_type
 
   subroutine load_init_records(ncid, i0, j0, nxi, neta, xi_u, eta_v)
     ! UCLA EXACT_RESTART soft policy: if two consecutive records exist
