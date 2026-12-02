@@ -151,8 +151,9 @@
 # SPHERICAL and CURVGRID): &grid_settings spherical and curvgrid (default
 # .true.) are read. The GPU's grids are spherical and curvilinear; .false.
 # stops the run. As UCLA ROMS, a grid file marked Cartesian (its variable
-# spherical = 'F') also stops the run; a grid file without the variable is
-# read as before (UCLA ROMS stops on it).
+# spherical = 'F') also stops the run, and so does a grid file without the
+# variable or with one that cannot be read as a character (e.g. a netCDF-4
+# string); before, the GPU did not read it.
 #
 # Vertical mixing, as UCLA ROMS after 0.16.0 (there the logicals replace the
 # cpp keys LMD_MIXING, LMD_KPP, LMD_BKPP, LMD_NONLOCAL, LMD_RIMIX and

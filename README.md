@@ -454,8 +454,9 @@ v0.1.2-beta, bit for bit.
   run at start-up, as in UCLA ROMS (CWorthy-ocean/ucla-roms#544), where it
   now stops with `spherical = .true.` (the default): the GPU's grids are
   spherical. Before, the GPU ran on such a file (with `f` from its
-  `lat_rho` when it has one). A grid file without the variable runs as
-  before.
+  `lat_rho` when it has one). As in UCLA ROMS, a grid file without the
+  variable, or with one that cannot be read as a character (e.g. a
+  netCDF-4 string), stops too; before, the GPU did not read it.
 - `parallel_io` (`&pio_settings`) defaults to the build's value in UCLA
   ROMS, so its template leaves the key out. The GPU's default stays
   `.true.` (joined files, as a `make PIO=yes` build); the stop message for
