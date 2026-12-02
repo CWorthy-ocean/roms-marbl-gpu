@@ -51,7 +51,7 @@ module extract_out
   use sponge_io, only: sponge_global_atts
   use nc_io, only: nc_create, nc_def_dim, nc_def_var, nc_put_att_text, nc_enddef, nc_close, nc_open_write, &
                    nc_put_1d_rec
-  use comm_mod, only: comm_rank, comm_reduce_sum
+  use comm_mod, only: comm_rank, comm_reduce_sum, comm_allreduce_max
   use passive_mod, only: passive_exchange_finish, ntp, n_marbl, n_generic, tp, passive_name, passive_marbl, ncdr, cdr0, n_oae, n_dor
   use marbl_host, only: marbl_tracer_units, marbl_tracer_lnames
   use cdr_io, only: remap_src_to_grid
@@ -304,13 +304,18 @@ contains
     endif
   end subroutine local_points
 
-  subroutine coef_set(set, p0, ipos, jpos, mask)
-    ! The CPU's compute_coef: bilinear weights times the mask, normalized.
+  subroutine coef_set(set, p0, ipos, jpos, mask, dry)
+    ! The CPU's compute_coef: bilinear weights times the mask, normalized
+    ! by their sum. Where the sum is zero (every corner with a nonzero
+    ! weight is masked) there is nothing to interpolate from: dry is set
+    ! there and the coefficients are zero (the CPU after
+    ! CWorthy-ocean/ucla-roms#534; before, 0/0 gave NaN).
     integer, intent(in) :: set, p0
     real(rp), intent(in) :: ipos(:), jpos(:)
     real(rp), WORK_ATTR intent(in) :: mask(decomp%is:decomp%ie, decomp%js:decomp%je)
+    logical, intent(out) :: dry(:)
     integer :: p, ip_, jp_
-    real(rp) :: cfx, cfy, c(4)
+    real(rp) :: cfx, cfy, c(4), wsum
     do p = 1, size(ipos)
       ip_ = floor(ipos(p)); cfx = ipos(p) - real(ip_, rp)
       jp_ = floor(jpos(p)); cfy = jpos(p) - real(jp_, rp)
@@ -318,19 +323,65 @@ contains
       c(2) = cfx * (1 - cfy) * mask(ip_ + 1, jp_)
       c(3) = (1 - cfx) * cfy * mask(ip_, jp_ + 1)
       c(4) = cfx * cfy * mask(ip_ + 1, jp_ + 1)
-      c = c / sum(c)
+      wsum = sum(c)
+      dry(p) = .not. (wsum > 0)
+      if (dry(p)) then
+        c = 0.0_rp
+      else
+        c = c / wsum
+      endif
       cxi(p0 + p, set) = ip_; cxj(p0 + p, set) = jp_
       cxc(p0 + p, 1:4, set) = c
     enddo
   end subroutine coef_set
 
+  subroutine report_land_points(o, dry, xfile, yfile, stencil, nbad)
+    ! The CPU's report_land_points: for the points of object o whose
+    ! stencil is all parent land (dry, from coef_set), one message per
+    ! object and stencil on this rank, with the number of such points and
+    ! the first of them (its index in the nesting-file variable and its
+    ! position as written in the file); nbad counts the messages.
+    type(obj_t), intent(in) :: o
+    logical, intent(in) :: dry(:)
+    real(rp), intent(in) :: xfile(:), yfile(:)
+    character(len=*), intent(in) :: stencil
+    integer, intent(inout) :: nbad
+    integer :: k
+    character(len=12) :: x, y
+    if (.not. any(dry)) return
+    nbad = nbad + 1
+    do k = 1, size(dry)   ! the first dry point (nvfortran 25.9's runtime has no findloc for logicals)
+      if (dry(k)) exit
+    enddo
+    write(x,'(F12.3)') xfile(k)
+    write(y,'(F12.3)') yfile(k)
+    write(*,'(a,i0,4a,i0,4a,i0,a,i0,5a)') 'ERROR (rank ', comm_rank(), '): ', trim(o%name), ' in ', &
+         trim(extract_file)//': ', count(dry), &
+         ' point(s) on this rank interpolate from parent cells that are all land,', &
+         ' so their boundary data would be NaN (stencil: ', stencil, '). The first is point ', &
+         o%start + k - 1, ' of ', o%dsize, ', at parent (i,j) = (', trim(adjustl(x)), ', ', &
+         trim(adjustl(y)), '). Move such points to nearby parent water.'
+    flush(6)
+  end subroutine report_land_points
+
   subroutine set_coefs()
     ! the CPU's init_extract_data: rho-index = absolute + 0.5; u-index =
     ! rho-index + 0.5; v-index = rho-index (j + 0.5); the rho weights at
     ! i-1 and j-1 for the u/v layer thickness; the rotation from the
-    ! interpolated parent angle
-    integer :: io, np, p0
-    real(rp), allocatable :: ri(:), rj(:), angp(:)
+    ! interpolated parent angle.
+    ! A point whose stencil is all parent land has nothing to interpolate
+    ! from and would write NaN, so, as the CPU after
+    ! CWorthy-ocean/ucla-roms#534, each stencil is checked where wrt_extract
+    ! uses it: set 1 for every object (rho variables, the grid angle, Hz),
+    ! sets 2 and 3 only to remap u and v (the u/v layer thickness; up and vp
+    ! are not remapped), and sets 4 and 5 for every velocity, each of which
+    ! is rotated from both. Every compute rank then stops if any rank found
+    ! such a point.
+    integer :: io, np, p0, nbad
+    real(rp), allocatable :: ri(:), rj(:), angp(:), xfile(:), yfile(:)
+    logical, allocatable :: dry(:)
+    logical :: vel
+    real(8) :: bad(1), badmax(1)
     call sync_arch()
     npt = 0
     do io = 1, nobj
@@ -339,27 +390,43 @@ contains
     enddo
     allocate(cxi(max(npt, 1), 5), cxj(max(npt, 1), 5), cxc(max(npt, 1), 4, 5))
     cxi = 0; cxj = 0; cxc = 0.0_rp
+    nbad = 0
     do io = 1, nobj
       np = obj(io)%np
       if (np == 0) cycle
       p0 = obj(io)%p0
-      allocate(ri(np), rj(np))
+      allocate(ri(np), rj(np), xfile(np), yfile(np), dry(np))
+      ! the positions as written in the nesting file (parent absolute indices)
+      xfile = obj(io)%ipos + real(decomp%i0 - 1, rp)
+      yfile = obj(io)%jpos + real(decomp%j0 - 1, rp)
+      vel = obj(io)%ubar .or. obj(io)%u .or. obj(io)%up .or. obj(io)%vbar .or. obj(io)%v .or. obj(io)%vp
       ri = obj(io)%ipos + 0.5_rp
       rj = obj(io)%jpos + 0.5_rp
-      call coef_set(1, p0, ri, rj, rmask)
+      call coef_set(1, p0, ri, rj, rmask, dry)
+      call report_land_points(obj(io), dry, xfile, yfile, 'rho points around the point', nbad)
       if (.not. obj(io)%scalar) then
-        call coef_set(2, p0, ri - 1.0_rp, rj, rmask)
-        call coef_set(3, p0, ri, rj - 1.0_rp, rmask)
+        call coef_set(2, p0, ri - 1.0_rp, rj, rmask, dry)
+        if (mismatch .and. obj(io)%u) call report_land_points(obj(io), dry, xfile, yfile, &
+             'rho points west of the point, for the u layer thickness of the vertical remapping', nbad)
+        call coef_set(3, p0, ri, rj - 1.0_rp, rmask, dry)
+        if (mismatch .and. obj(io)%v) call report_land_points(obj(io), dry, xfile, yfile, &
+             'rho points south of the point, for the v layer thickness of the vertical remapping', nbad)
         allocate(angp(np))
         call interp2_host(angler, p0, np, angp)
         obj(io)%cosa = cos(angp - obj(io)%ang)
         obj(io)%sina = sin(angp - obj(io)%ang)
         deallocate(angp)
-        call coef_set(4, p0, ri + 0.5_rp, rj, umask)
-        call coef_set(5, p0, ri, rj + 0.5_rp, vmask)
+        call coef_set(4, p0, ri + 0.5_rp, rj, umask, dry)
+        if (vel) call report_land_points(obj(io), dry, xfile, yfile, 'u points around the point', nbad)
+        call coef_set(5, p0, ri, rj + 0.5_rp, vmask, dry)
+        if (vel) call report_land_points(obj(io), dry, xfile, yfile, 'v points around the point', nbad)
       endif
-      deallocate(ri, rj)
+      deallocate(ri, rj, xfile, yfile, dry)
     enddo
+    ! stop on every compute rank if any rank found such a point
+    bad(1) = real(nbad, 8)
+    call comm_allreduce_max(1, bad, badmax)
+    if (badmax(1) > 0.0_8) error stop 'init_extract: nesting points interpolate from parent land only'
   end subroutine set_coefs
 
   subroutine interp2_host(f, p0, np, out)
