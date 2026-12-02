@@ -1105,6 +1105,17 @@ v0.1.2-beta, bit for bit.
   `.true.` (joined files, as a `make PIO=yes` build); the stop message for
   `parallel_io = .false.` now says the key can be left out. No change in
   behaviour.
+- Child boundary data (`do_extract`): a nesting-file point that would be
+  interpolated only from parent land stops the run at start-up, as in
+  UCLA ROMS (CWorthy-ocean/ucla-roms#548), with a message naming the
+  object, the stencil, the number of such points and the first of them
+  (its index and parent position in the nesting file). Before, the
+  normalization of the land-masked weights divided 0 by 0 and the child's
+  boundary data were NaN. Only the stencils a point uses count: the rho
+  points around it always, the rho points west (south) of a `u` (`v`)
+  point only when the child's vertical grid differs from the parent's,
+  and the u and v points around it for any velocity. Valid points are
+  unchanged bit for bit.
 
 ## Numerics
 
