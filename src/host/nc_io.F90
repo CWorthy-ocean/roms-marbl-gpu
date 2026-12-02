@@ -40,6 +40,7 @@ module nc_io
   public :: nc_get_1d
   public :: nc_get_ints
   public :: nc_get_att_text
+  public :: nc_get_char_var
   public :: nc_get_att_real
   public :: nc_var_shape
   public :: nc_forcing_layout
@@ -538,6 +539,24 @@ contains
     ierr = nf90_get_att(ncid, varid, trim(att), val)
     if (ierr /= nf90_noerr) val = ''
   end subroutine nc_get_att_text
+
+  subroutine nc_get_char_var(ncid, name, val, found)
+    ! The first character of a character variable (as the grid file's
+    ! spherical, 'T' or 'F'); found is .false. when the variable is missing,
+    ! is not of type char (e.g. a netCDF-4 string) or cannot be read.
+    integer,          intent(in)  :: ncid
+    character(len=*), intent(in)  :: name
+    character(len=1), intent(out) :: val
+    logical,          intent(out) :: found
+    integer :: varid, xtype, ierr
+    val = ' '; found = .false.
+    ierr = nf90_inq_varid(ncid, trim(name), varid)
+    if (ierr /= nf90_noerr) return
+    ierr = nf90_inquire_variable(ncid, varid, xtype=xtype)
+    if (ierr /= nf90_noerr .or. xtype /= nf90_char) return
+    ierr = nf90_get_var(ncid, varid, val)
+    found = (ierr == nf90_noerr)
+  end subroutine nc_get_char_var
 
   subroutine nc_get_ints(ncid, name, vals, rec)
     ! Integer vector. Optional rec indexes the last dimension (time).
