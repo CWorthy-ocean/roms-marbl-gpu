@@ -1093,6 +1093,18 @@ v0.1.2-beta, bit for bit.
   the wrap gives an angle up to 180 degrees off; the four are now made
   consistent first, as in UCLA ROMS. Results where the angle does not wrap
   do not change.
+- A grid file marked Cartesian (its variable `spherical = 'F'`) stops the
+  run at start-up, as in UCLA ROMS (CWorthy-ocean/ucla-roms#545), where it
+  now stops with `spherical = .true.` (the default): the GPU's grids are
+  spherical. Before, the GPU ran on such a file (with `f` from its
+  `lat_rho` when it has one). As in UCLA ROMS, a grid file without the
+  variable, or with one that cannot be read as a character (e.g. a
+  netCDF-4 string), stops too; before, the GPU did not read it.
+- `parallel_io` (`&pio_settings`) defaults to the build's value in UCLA
+  ROMS, so its template leaves the key out. The GPU's default stays
+  `.true.` (joined files, as a `make PIO=yes` build); the stop message for
+  `parallel_io = .false.` now says the key can be left out. No change in
+  behaviour.
 
 ## Numerics
 
