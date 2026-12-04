@@ -185,7 +185,7 @@ mpiexec -n <ranks> build_gpu/roms_gpu_cuda run namelist.nml
   `<output_root_name>_<stream>.<YYYYMMDDHHMMSS>.nc` (streams `his`, `rst`,
   `avg`, `bgc`, `bgc_avg`, `bgc_dia`, `bgc_dia_avg`, `cdr`, `cdrtrc`, `cdrgas`, `rnd`, `uscl`, and
   `<extract_root_name>_bry`), where the date is the model date at which the
-  file is started, counted from `&reference_date_settings reference_date`
+  file is started, counted from `&time_stepping reference_date`
   (default 2000/1/1). `ocean_time` is in seconds, with `long_name = "Time
   since YYYY/MM/DD"`. Files are whole (not split by rank) NetCDF-4.
 
@@ -219,7 +219,7 @@ v0.1.2-beta, bit for bit.
   `akt_bak` (`&vertical_mixing_settings`) take effect; before, the GPU
   model used 0.01, 0 and 0 whatever the namelist said. Runs with other
   values change and now match UCLA ROMS.
-- `tnu2` (`&tracer_diff2`) is used: each tracer's harmonic diffusivity is
+- `tnu2` (`&horizontal_mixing_settings`) is used: each tracer's harmonic diffusivity is
   its `tnu2` entry plus the sponge ramp, per tracer as in UCLA ROMS (one
   value per tracer, in UCLA ROMS's tracer order). Before, the GPU model
   ignored `tnu2` and diffused with the sponge ramp only. Runs with
@@ -260,12 +260,24 @@ v0.1.2-beta, bit for bit.
   sponge is `v_sponge = 0`). `rho0` is a required run-time value in
   `&eos_settings` (it was a build constant, 1000), so `-DROMS_RHO0` is gone.
   The required groups and keys are UCLA ROMS's. Defaults now as UCLA ROMS:
-  `wrt_W` `.true.` (was `.false.`), `wrt_temp` and `wrt_salt` `.false.` (were
-  `.true.`), `output_period_rst` 100 (2000), `ubind` 0 (0.1), and no default
+  `wrt_W` `.true.` (was `.false.`), `output_period_rst` 100 (2000), `ubind` 0 (0.1), and no default
   restoring rate (7.777 cm/day); a case that relied on the old defaults
   must set them. Groups and keys of CPU-only features are read with the
   CPU's key lists, so a misspelled key stops the run (`feature_guard.F90` is
   gone; its checks are in the readers).
+- Namelist (breaking): the GPU reads ucla-roms 0.17's folded groups. Five
+  groups are retired and stop at start-up with the new place:
+  `&reference_date_settings` (`reference_date`) and `&stdout_diag_settings`
+  (`code_check_mode`) are keys of `&time_stepping` now, and
+  `&lateral_visc_settings` (`visc2`), `&tracer_diff2` (`tnu2`) and
+  `&gamma2_settings` (`gamma2`) are keys of the optional
+  `&horizontal_mixing_settings`. `Tools-Roms/convert_cppdefs.py
+  --namelist-only` converts a namelist. `code_check_mode` is read and not
+  used.
+- Namelist: `wrt_avg_temp` and `wrt_avg_salt` default to `.true.`, and
+  `wrt_temp` and `wrt_salt` stay `.true.` as in v0.1.3-beta (ucla-roms 0.17's
+  defaults): temperature and salinity are in the history and the averages
+  files unless a namelist turns them off.
 - Namelist: UCLA ROMS settings that the GPU model reads but cannot honour
   now stop the run at start-up, naming the key, instead of being ignored:
   `diag_uv`, `diag_trc` (before: a warning) and `wrt_swflx` set to
@@ -285,8 +297,8 @@ v0.1.2-beta, bit for bit.
   step (before, ignored). `wrt_avg_temp` / `wrt_avg_salt` write
   temperature / salinity to the `_avg` file, also without MARBL; with
   MARBL, `marbl_tracers_to_write` still selects them as before (an empty
-  list averages every tracer), as in UCLA ROMS. Their default `.false.`
-  leaves the output of existing namelists unchanged.
+  list averages every tracer), as in UCLA ROMS. Their default is `.true.`
+  (see "Changes after v0.1.3-beta").
 - MARBL forcing: `&marbl_biogeochemistry_settings use_xco2air_forcing`,
   `use_nox_forcing` and `use_nhy_forcing` (default `.true.`) switch the reading of atmospheric xCO2
   and of the NOx and NHy deposition, as in UCLA ROMS after 0.16.0. With
