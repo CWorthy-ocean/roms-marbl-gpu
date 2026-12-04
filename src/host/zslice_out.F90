@@ -26,6 +26,9 @@ module zslice_out
   ! - Fields and depth are double; ocean_time is the model time at the end of
   !   the step, as in the history file.
   ! Not on the GPU: zslice_avg = .true. (averaged slices) stops at start-up.
+  ! GPU extension: wrt_W_zslice (default .false.; not a UCLA ROMS key) slices
+  ! the true vertical velocity w at rho points, the history file's w
+  ! (wvlcty_compute, the CPU's wvlcty, at time slot nnew), with the rho rule.
   !
   ! On the GPU: the levels are found and the fields interpolated in CUF
   ! kernels on the work stream; only the (tile, ndep) slices are staged
@@ -44,6 +47,7 @@ module zslice_out
   use io_server, only: IO_KIND_ZSL, io_init, io_init8, io_stage8_begin, io_stage8_3d, io_stage8_vec, io_stage8_end
   use comm_mod, only: comm_rank, compute_barrier, have_io_server
   use passive_mod, only: ntp, tp, n_marbl, n_generic, passive_name, cpu_tracer_index
+  use wvlcty_mod, only: wvlcty_compute
 #ifdef USE_CUDA
   use arch_mod, only: work_stream
 #endif
@@ -60,8 +64,9 @@ module zslice_out
   integer  :: trc2zsc(max_nt_z) = 0
   logical  :: do_zslice = .false., zslice_avg = .false.
   logical  :: wrt_T_zslice = .false., wrt_U_zslice = .false., wrt_V_zslice = .false.
+  logical  :: wrt_W_zslice = .false.            ! GPU extension: w (true vertical velocity, rho points)
   namelist /zslice_settings/ output_period_zslice, nrpf_zslice, ndep, vecdep, nt_zslice, trc2zsc, &
-                             zslice_avg, wrt_T_zslice, wrt_U_zslice, wrt_V_zslice, do_zslice
+                             zslice_avg, wrt_T_zslice, wrt_U_zslice, wrt_V_zslice, do_zslice, wrt_W_zslice
 
   logical :: on = .false.
   character(len=512) :: root = './output', fname = ''
@@ -161,14 +166,16 @@ contains
     if (wrt_T_zslice) nfld = nfld + nt_zslice
     if (wrt_U_zslice) nfld = nfld + 1
     if (wrt_V_zslice) nfld = nfld + 1
+    if (wrt_W_zslice) nfld = nfld + 1
     nxy = (ir1 - ir0 + 1) * (jr1 - jr0 + 1)    ! the largest of the rho, u and v slabs
     call io_init(1, 1)               ! no-op when history or restarts are on
     call io_init8(max(nfld, 1) * nxy * ndep + ndep, nxy * ndep)
     record = nrpf_zslice; nfile = 0; output_time = 0.0_rp
     on = .true.
     if (comm_rank() == 0) then
-      write(*,'(a,es12.4,a,i0,a,i0,a,3l2)') 'zslice output: every ', output_period_zslice, ' s, ', nrpf_zslice, &
-           ' records per file, ', ndep, ' depths; T, U, V =', wrt_T_zslice, wrt_U_zslice, wrt_V_zslice
+      write(*,'(a,es12.4,a,i0,a,i0,a,4l2)') 'zslice output: every ', output_period_zslice, ' s, ', nrpf_zslice, &
+           ' records per file, ', ndep, ' depths; T, U, V, W =', wrt_T_zslice, wrt_U_zslice, wrt_V_zslice, &
+           wrt_W_zslice
       do m = 1, ndep
         write(*,'(7x,a,i2,a,f8.2)') 'depth(', m, ')=', vecdep(m)
       enddo
@@ -238,6 +245,13 @@ contains
         call interp_field()
         call io_stage8_3d(trim(tr_name(m)), zsl(is, js, 1), 1, ndep, ir0, ir1, jr0, jr1, ir0, jr0)
       enddo
+    endif
+    if (wrt_W_zslice) then
+      ! the history file's w (his_io wrt_W): wvlcty_compute at time slot nnew, into var3
+      call set_zz(STAGGER_RHO)
+      call wvlcty_compute(var3, int(nnew, ip))
+      call interp_field()
+      call io_stage8_3d('w', zsl(is, js, 1), 1, ndep, ir0, ir1, jr0, jr1, ir0, jr0)
     endif
     if (wrt_U_zslice) then
       call set_zz(STAGGER_U)
@@ -449,6 +463,11 @@ contains
         call nc_put_att_text(ncid, trim(tr_name(m)), 'long_name', trim(tr_lname(m)))
         call nc_put_att_text(ncid, trim(tr_name(m)), 'units', trim(tr_units(m)))
       enddo
+    endif
+    if (wrt_W_zslice) then
+      id = nc_def_var(ncid, 'w', (/d_xi, d_eta, d_dep, d_t/))
+      call nc_put_att_text(ncid, 'w', 'long_name', 'vertical velocity')
+      call nc_put_att_text(ncid, 'w', 'units', 'meter second-1')
     endif
     if (wrt_U_zslice) then
       id = nc_def_var(ncid, 'u', (/d_xiu, d_eta, d_dep, d_t/))

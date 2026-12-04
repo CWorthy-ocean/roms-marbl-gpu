@@ -315,6 +315,8 @@ v0.1.2-beta, bit for bit.
   `zslice_output` (same interpolation, land and below-bottom points 0).
   Instantaneous only: `zslice_avg = .true.` stops the run. Before, the
   feature guard stopped on `do_zslice = .true.`.
+  GPU extension: `wrt_W_zslice` (default `.false.`) adds the true vertical
+  velocity `w` (the history file's `w`) to the slices.
 - Namelist: UCLA ROMS settings that the GPU model reads but cannot honour
   now stop the run at start-up, naming the key, instead of being ignored:
   `wrt_temp_dia`, `wrt_salt_dia`, `diag_uv`, `diag_trc` (before: a

@@ -94,6 +94,10 @@
 # do_zslice = .true. writes the _zsl file (double) every output_period_zslice
 # seconds, instantaneous slices; zslice_avg = .true. stops the run. Before
 # (up to e73ed07), feature_guard stopped on do_zslice = .true.
+# GPU-only key in &zslice_settings: wrt_W_zslice (default .false.) adds the
+# true vertical velocity w at rho points (the history file's w, the CPU's
+# wvlcty), sliced with the tracers' rule. UCLA ROMS does not read the key:
+# a namelist that sets it stops at the CPU's read of the group.
 #
 # Passive tracers in history files: &ts_output_settings wrt_passive (default
 # .true.), as UCLA ROMS after 0.16.0, puts the generic passive and CDR_LITE
