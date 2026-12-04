@@ -531,6 +531,16 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- `tools/bitwise_day.py`, `bitwise_day_f32.py` and `gpu_bitwise_pair.py`
+  compare values as stored, through the new `tools/stored_bits.py`: `0.0`
+  and `-0.0`, NaNs with different payloads, and different storage types
+  (float32 against float64, packed against unpacked) now differ instead of
+  reading as bit-identical (`bitwise_day_f32.py` still casts the reference
+  to float32 first). Arrays of different shapes are reported instead of
+  stopping the script. NaNs in one file only are counted, and integer
+  difference magnitudes are computed exactly before formatting.
+  Floating-point magnitudes may round or overflow. Character differences
+  are reported as textual differences rather than causing an exception.
 
 ## Numerics
 
