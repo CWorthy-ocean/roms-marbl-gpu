@@ -2,7 +2,8 @@
 #
 # A release reads the namelist groups and keys of the UCLA ROMS release named
 # here, plus its own optional groups below. The next release reads UCLA ROMS
-# 0.17: the template src/namelist.nml is UCLA ROMS's src/namelist.nml (checked
+# 0.17 (main after cc772c28, with the folded groups below): the template
+# src/namelist.nml is UCLA ROMS's src/namelist.nml (checked
 # by tools/check_namelist_template.py, which also checks the scan tables and the
 # CPU-only key lists) plus a GPU-only section, and one
 # namelist runs on both models. The GPU reads every group of that template
@@ -29,9 +30,14 @@
 #     rdrg, rdrg2, zob, rho0, inifile (unless
 #     ana_initial), ndtfast (unless fs_mode = 'implicit'; then 30), and a
 #     restoring rate whose switch is on. Every other group may be left out.
-#   - The groups and keys of the 0.16 namelist vocabulary are retired. UCLA
-#     ROMS's Tools-Roms/convert_cppdefs.py --namelist-only OLD -o NEW
-#     converts such a namelist; the GPU-only names below (n, ininame, nrrec,
+#   - The groups and keys of the 0.16 namelist vocabulary are retired, and
+#     so are five groups folded into others: &reference_date_settings and
+#     &stdout_diag_settings (now keys of &time_stepping: reference_date,
+#     code_check_mode), &lateral_visc_settings, &tracer_diff2 and
+#     &gamma2_settings (now keys of the optional &horizontal_mixing_settings:
+#     visc2, tnu2, gamma2). UCLA ROMS's
+#     Tools-Roms/convert_cppdefs.py --namelist-only OLD -o NEW converts such
+#     a namelist; the GPU-only names below (n, ininame, nrrec,
 #     frcfile, n_passive, group tides_settings) are changed by hand.
 #
 # Keys added in later UCLA ROMS releases that roms_gpu reads (after
@@ -100,7 +106,7 @@
 #
 # Groups of UCLA ROMS features the GPU does not have (&diagnostics_settings,
 # &particles_settings, &zslice_settings, &pipe_frc_settings, &nhmg_settings,
-# &frc_output_settings, &surf_flx_output_settings, &stdout_diag_settings): a
+# &frc_output_settings, &surf_flx_output_settings): a
 # group that is present is read with UCLA ROMS's key list, so a misspelled
 # key stops the run; a switch that turns the feature on stops it naming the
 # key (do_zslice, pipe_source, floats, wrt_frc, wrt_smflx, wrt_stflx,
@@ -129,7 +135,7 @@
 #     them).
 #   - &implicit_fs with fs_mode = 'implicit': fs_mg_gather >= 0 and
 #     fs_mg_global_on 'all', 'node' or 'one' (read, otherwise unused).
-#   - &gamma2_settings gamma2 /= 1 stops unless the grid is doubly periodic
+#   - &horizontal_mixing_settings gamma2 /= 1 stops unless the grid is doubly periodic
 #     (UCLA ROMS uses gamma2 at closed walls only).
 #
 # &surf_frc_settings check_bulk_frc_units = .true. (after v0.1.3-beta;
@@ -144,16 +150,16 @@
 # &passive_tracers; a namelist that still has that key stops at the read.
 #
 # Output defaults (as UCLA ROMS 0.17; the GPU's differed before): wrt_W is
-# .true., wrt_temp and wrt_salt are .false. (set them to .true. to write
-# temp and salt to _his), output_period_rst is 100 s.
+# .true., wrt_temp and wrt_salt are .true. (set them to .false. to leave
+# temp and salt out of _his), output_period_rst is 100 s.
 #
 # Averages of temperature and salinity: &ts_output_settings wrt_avg_temp
-# and wrt_avg_salt (default .false., as UCLA ROMS) put temp and salt in the
+# and wrt_avg_salt (default .true., as UCLA ROMS) put temp and salt in the
 # _avg file. As on UCLA ROMS, with MARBL the tracers selected by
 # marbl_tracers_to_write are averaged too: an empty list (every tracer) or
 # a list naming temp or salt averages them whatever wrt_avg_temp and
 # wrt_avg_salt say. Before, the GPU averaged T and S only through that
-# list (without MARBL, never), which the default .false. keeps.
+# list (without MARBL, never); the default is now .true. in both.
 #
 # MARBL forcing: logical keys in &marbl_biogeochemistry_settings (default
 # .true.) switch the reading of atmospheric xCO2 and nitrogen deposition from
@@ -388,7 +394,8 @@
 # the key on. A field that fits neither the model grid nor these shapes
 # stops the run.
 #
-# Per-tracer lists: &vertical_mixing_settings akt_bak and &tracer_diff2 tnu2
+# Per-tracer lists: &vertical_mixing_settings akt_bak and
+# &horizontal_mixing_settings tnu2
 # accept one value per tracer, as in UCLA ROMS (up to 512), in its tracer
 # order (T, S, nt_passive generic, CDR_LITE, MARBL). Only akt_bak's T and S
 # entries are used (as on the CPU, the other tracers mix with salinity's

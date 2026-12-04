@@ -39,6 +39,7 @@
     ndtfast = 60
     ninfo = 1
     ntimes = 288
+    reference_date = 2000, 1, 1
 /
 
 &eos_settings
@@ -55,7 +56,7 @@
     zob = 0.01
 /
 
-&lateral_visc_settings
+&horizontal_mixing_settings
     visc2 = 0.0
 /
 
@@ -109,10 +110,6 @@
 &simulation_name_settings
     output_root_name = './output/minipac_marbl'
     title = 'roms_gpu example: MiniPac 3 days with MARBL, 2x2 tiles on 4 GPUs'
-/
-
-&reference_date_settings
-    reference_date = 2000, 1, 1
 /
 
 &basic_output_settings

@@ -2280,9 +2280,9 @@ UCLA ROMS at those points (C-Star's handoff: claude-docs
   vocabulary per release.
 - **Output names and time metadata as UCLA ROMS.** Files are
   `<root>_<stream>.<YYYYMMDDHHMMSS>.nc` (no `_0002` counter), with the
-  date from the CPU's `sec2date` and `&reference_date_settings` (read in
-  `his_io`, default 2000/1/1; checked against Python's datetime for
-  1970-2099). The date is the CPU's model time when it creates the file:
+  date from the CPU's `sec2date` and `&reference_date_settings` (now
+  `&time_stepping`; set in `his_io`, default 2000/1/1; checked against
+  Python's datetime for 1970-2099). The date is the CPU's model time when it creates the file:
   every stream writes after the step, at time n+1, except the upscaling
   means (time n, inside the step); the restart is named at its second
   record's time (`EXACT_RESTART`: time + dt). So the history, `cdr`,

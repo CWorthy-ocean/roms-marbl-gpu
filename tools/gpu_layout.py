@@ -72,10 +72,10 @@ npx = int(val('np_xi', 1)); npy = int(val('np_eta', 1))
 llm = int(val('llm', 0)); mmm = int(val('mmm', 0)); nz = int(val('nz', 0))
 nt_bgc = int(val('nt_bgc', 0))
 cells = (llm + 2) * (mmm + 2)
-# the output switches have UCLA ROMS 0.17's defaults: the fields (omega and w included) are on, temp and salt off
+# the output switches have UCLA ROMS 0.17's defaults: the fields (omega and w included) are on, temp and salt on
 n2d = sum(1 for k in ('wrt_z', 'wrt_ub', 'wrt_vb', 'wrt_hbls', 'wrt_hbbl') if val(k, True))
 n3d = sum(1 for k in ('wrt_u', 'wrt_v', 'wrt_o', 'wrt_w', 'wrt_akv', 'wrt_akt', 'wrt_r') if val(k, True)) + \
-    sum(1 for k in ('wrt_temp', 'wrt_salt') if val(k, False))
+    sum(1 for k in ('wrt_temp', 'wrt_salt') if val(k, True))
 record_gb = 4.0 * cells * (n3d * nz + n2d) / 1e9
 if nt_bgc > 0 and val('wrt_bgc_his', False):
     record_gb = max(record_gb, 8.0 * cells * nt_bgc * nz / 1e9)   # _bgc (double)
