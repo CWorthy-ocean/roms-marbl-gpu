@@ -81,31 +81,52 @@ first, on the smallest case that exercises it.
 `src/shared/` holds kinds, decomposition, MPI (`comm.F90`), streams
 (`arch.F90`) and formulas. `src/device/` holds the kernels. `src/host/` holds
 the driver, case set-up (`case_io.F90`), input readers, output writers, the I/O
-server, the MARBL instance and `feature_guard.F90`. `MARBL/` is a submodule
-built unchanged as host code. `tools/` holds layout, comparison and nsys
-scripts. `MARBL_GPU_PORT.md` is a dated development log that names a `cases/`
+server, the MARBL instance, and the namelist checks (`namelist_scan.F90`,
+`nml_util.F90`, `cpu_only_groups.F90`). `MARBL/` is a submodule
+built unchanged as host code. `src/namelist.nml` is the namelist template.
+`tools/` holds layout, comparison and nsys scripts. `MARBL_GPU_PORT.md` is a dated development log that names a `cases/`
 tree not in this repository; check what you take from it against the source.
 
 ## Namelist handling
 
-`NAMELIST_COMPAT` lists the ucla-roms namelist each release reads, the later
-keys it does not read, and the GPU-only groups and keys. Read it first.
+The GPU model reads the ucla-roms 0.17 namelist: the same groups, keys,
+defaults and required groups, so one namelist runs on both models.
+`src/namelist.nml` is the template: ucla-roms's `src/namelist.nml` byte for
+byte, then a marked GPU-only section (`&tile_settings`, `&passive_tracers`).
+`NAMELIST_COMPAT` lists the ucla-roms namelist each release reads, what
+stops, and the GPU-only groups and keys. Read it first.
 
-- Each group is read in the module that uses it, with a fixed key list
-  (`grep -rn "namelist */<group>/" src`). A group that is present but
-  unreadable, for example with an unknown key, stops the run and names the
-  group. An absent group keeps its defaults, and groups the GPU does not read
-  are ignored. `feature_guard.F90` scans the text and stops on switches for
-  CPU features the GPU lacks.
-- When ucla-roms adds a key, the GPU must read it or stop clearly. Declare it
-  with the CPU default in the GPU reader. Then implement it, or accept its
-  "off" value and stop on any other value, naming the key. Update
-  `NAMELIST_COMPAT`. Example: GPU `dev` stops on ucla-roms `dev` namelists,
-  which add `bgc_physics_subcycle`, `bgc_physics_timestep` (`&bgc_settings`,
-  `src/host/avg_out.F90`) and `marbl_balance` (`src/host/marbl_step.F90`).
-- A CPU cpp key becomes a GPU-only logical, such as `&surf_frc_settings
-  sflx_corr`. A CPU case built with SFLX_CORR needs `sflx_corr = .true.` on the
-  GPU, which warns when the forcing holds `sss` and the switch is off.
+- Each group is read in the module that uses it, with the key list of
+  ucla-roms (`grep -rn "namelist */<group>/" src`). A group that is present
+  but unreadable, for example with an unknown key, stops the run and names
+  the group (`nml_util.F90`). An absent optional group keeps its defaults;
+  the required groups and keys (`NAMELIST_COMPAT`) stop when missing.
+- `namelist_scan.F90` scans the text first and stops on a retired group or
+  key and on a group no reader knows. Its `retired` and `known_groups`
+  tables are copied from ucla-roms's `namelist_scan_mod.F90`, plus GPU-only
+  entries in a marked block at the end. `cpu_only_groups.F90` reads the groups of CPU features
+  the GPU lacks with the CPU's key lists and stops on an "on" value, naming
+  the key.
+- When ucla-roms adds or renames a key, the GPU must read it or stop clearly.
+  Declare it with the CPU default in the GPU reader. Then implement it, or
+  accept its "off" value and stop on any other value (`nml_off`,
+  `nml_not_gpu`), naming the key. Also: refresh `src/namelist.nml` above the
+  marker from ucla-roms, update the tables of `namelist_scan.F90`
+  and the key lists of `cpu_only_groups.F90`, and run `python3
+  tools/check_namelist_template.py <ucla-roms checkout>` (it must pass: it
+  checks the template, the `retired` and `known_groups` tables and the
+  CPU-only key lists against ucla-roms), and update `NAMELIST_COMPAT`. Example: GPU `dev`
+  stops on ucla-roms `dev` namelists, which add `bgc_physics_subcycle`,
+  `bgc_physics_timestep` (`&bgc_settings`, `src/host/avg_out.F90`) and
+  `marbl_balance` (`src/host/marbl_step.F90`).
+- A GPU-only key goes in a group the CPU does not read (`&tile_settings`,
+  `&passive_tracers`), described in the template's GPU-only section. A key
+  in a group the CPU also reads (the `fs_gpu_*` keys of `&implicit_fs`) stops
+  the CPU, so it stays out of the template and is described in
+  `NAMELIST_COMPAT`.
+- A CPU case built with a cpp key needs the matching namelist setting on the
+  GPU: convert the namelist with ucla-roms's `Tools-Roms/convert_cppdefs.py
+  --namelist-only OLD -o NEW` (`SFLX_CORR` becomes `restore_sss = .true.`).
 
 ## Porting from ucla-roms
 
@@ -133,8 +154,8 @@ keys it does not read, and the GPU-only groups and keys. Read it first.
   kernel races with it unless `sync_arch()` comes first. A kernel is better,
   since host access also migrates pages. A run that is not reproducible but is
   under `CUDA_LAUNCH_BLOCKING=1` has such a race.
-- `rho0` is a build constant (`-DROMS_RHO0`, default 1000). A namelist with
-  another value stops at start-up.
+- `rho0` is a run-time value from `&eos_settings` (required), kept in
+  constant memory (`src/shared/formulas.F90`); there is no build constant.
 - Diagnostic probes print in the first steps at fixed points of the
   development grid: set `ROMS_GPU_PROBES=0` (`tools/submit_gpu.sh` does). CUDA
   graphs (`ROMS_GPU_GRAPH=1`) damp zeta; keep them off for validation.

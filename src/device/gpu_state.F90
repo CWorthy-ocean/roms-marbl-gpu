@@ -6,6 +6,7 @@ module gpu_state
   use kinds
   use decomp_mod, only: decomp
   use arch_mod, only: init_arch, reset_graphs
+  use formulas, only: set_rho0
   implicit none
   private
 
@@ -73,7 +74,7 @@ module gpu_state
   real(rp), public :: visc2 = 0.0_rp
   real(rp), public :: akv_bak = 0.0_rp
   real(rp), public :: akt_bak(2) = 0.0_rp
-  real(rp), public :: ubind = 0.1_rp
+  real(rp), public :: ubind = 0.0_rp
   real(rp), public :: rho0_case = 1025.0_rp
   logical,  public :: obc_west = .false.
   logical,  public :: obc_east = .false.
@@ -600,6 +601,7 @@ contains
     real(rp), intent(in) :: H0, dx, f0
     integer(ip) :: i, j, k, is, ie, js, je
 
+    call set_rho0(1000.0_rp)
     is = decomp%is; ie = decomp%ie
     js = decomp%js; je = decomp%je
     do j = js, je

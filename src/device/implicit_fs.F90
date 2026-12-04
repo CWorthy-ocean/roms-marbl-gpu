@@ -127,6 +127,10 @@ contains
     mg_on = (trim(fs_precond) == 'mg')
     if (fs_mg_nu < 1 .or. fs_mg_lag < 1 .or. (fs_mg_smoother(1:4) /= 'rbgs' .and. fs_mg_smoother(1:6) /= 'jacobi')) &
          error stop "IMPLICIT_FS: fs_mg_nu >= 1, fs_mg_lag >= 1, fs_mg_smoother 'rbgs' or 'jacobi' required"
+    ! as the CPU (implicit_fs_mod.F90, fs_mode = 'implicit' only); the keys are read and not used here
+    if (fs_mg_gather < 0 .or. (trim(fs_mg_global_on) /= 'all' .and. trim(fs_mg_global_on) /= 'node' .and. &
+        trim(fs_mg_global_on) /= 'one')) &
+         error stop "IMPLICIT_FS: fs_mg_gather >= 0, fs_mg_global_on 'all', 'node' or 'one' required"
     jac_sm = (fs_mg_smoother(1:1) == 'j')
     if (fs_gpu_gather < 0) error stop 'IMPLICIT_FS: fs_gpu_gather >= 0 required'
     if (fs_tang_nudge < 0.0_rp) error stop 'IMPLICIT_FS: fs_tang_nudge must be >= 0'

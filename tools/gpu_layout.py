@@ -38,6 +38,8 @@ path = None
 per_node = False
 while args:
     a = args.pop(0)
+    if a in ('-h', '--help'):
+        sys.exit(__doc__)
     if a == '--per-node':
         per_node = True
     elif a in opts:
@@ -51,7 +53,8 @@ txt = re.sub(r'!.*', '', txt)
 
 
 def val(key, default=None):
-    m = re.search(r'(?<![\w])%s\s*=\s*([^,\n/]+)' % re.escape(key), txt)
+    # keys are case-insensitive (the 0.17 template writes LLm, wrt_Z, ...)
+    m = re.search(r'(?<![\w])%s\s*=\s*([^,\n/]+)' % re.escape(key), txt, re.I)
     if not m:
         return default
     v = m.group(1).strip().strip("'\"")
@@ -69,13 +72,15 @@ npx = int(val('np_xi', 1)); npy = int(val('np_eta', 1))
 llm = int(val('llm', 0)); mmm = int(val('mmm', 0)); nz = int(val('nz', 0))
 nt_bgc = int(val('nt_bgc', 0))
 cells = (llm + 2) * (mmm + 2)
-n2d = sum(1 for k in ('wrt_z', 'wrt_ub', 'wrt_vb', 'wrt_hbls', 'wrt_hbbl') if val(k, False))
-n3d = sum(1 for k in ('wrt_u', 'wrt_v', 'wrt_temp', 'wrt_salt', 'wrt_akv', 'wrt_akt', 'wrt_r') if val(k, False))
+# the output switches have UCLA ROMS 0.17's defaults: the fields (omega and w included) are on, temp and salt off
+n2d = sum(1 for k in ('wrt_z', 'wrt_ub', 'wrt_vb', 'wrt_hbls', 'wrt_hbbl') if val(k, True))
+n3d = sum(1 for k in ('wrt_u', 'wrt_v', 'wrt_o', 'wrt_w', 'wrt_akv', 'wrt_akt', 'wrt_r') if val(k, True)) + \
+    sum(1 for k in ('wrt_temp', 'wrt_salt') if val(k, False))
 record_gb = 4.0 * cells * (n3d * nz + n2d) / 1e9
 if nt_bgc > 0 and val('wrt_bgc_his', False):
     record_gb = max(record_gb, 8.0 * cells * nt_bgc * nz / 1e9)   # _bgc (double)
-his = val('wrt_file_his', True)
-rst = val('wrt_file_rst', True)
+his = val('wrt_file_his', False)
+rst = val('wrt_file_rst', False)
 per_group = 1
 if his:
     per_group = max(1, min(4, math.ceil(record_gb / (opts['--rate-gbps'] * opts['--target-seconds']))))

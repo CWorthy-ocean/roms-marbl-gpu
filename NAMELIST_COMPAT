@@ -1,11 +1,38 @@
 # Which UCLA ROMS namelist vocabulary each roms_gpu release reads.
 #
 # A release reads the namelist groups and keys of the UCLA ROMS release named
-# here, plus its own optional groups below. Groups it does not read are
-# ignored; a CPU feature switch it does not have stops the run at start-up
-# (src/host/feature_guard.F90). From v0.1.2-beta, a key it does not know in a
-# group it reads stops the run at start-up, naming the group (before, the rest
-# of that group silently kept its defaults).
+# here, plus its own optional groups below. The next release reads UCLA ROMS
+# 0.17: the template src/namelist.nml is UCLA ROMS's src/namelist.nml (checked
+# by tools/check_namelist_template.py, which also checks the scan tables and the
+# CPU-only key lists) plus a GPU-only section, and one
+# namelist runs on both models. The GPU reads every group of that template
+# with the same keys, defaults, required groups and keys, and stops on the
+# same retired and unknown names. A setting it does not implement stops the
+# run at start-up, naming the key (listed below).
+#
+# What stops at start-up (the same messages as UCLA ROMS):
+#   - src/host/namelist_scan.F90 scans the file as text, on every rank, before
+#     any group is read: a retired group or key (the message names its
+#     replacement; the table is copied from UCLA ROMS's namelist_scan_mod.F90,
+#     plus a few GPU-only entries at its end) and a group no reader knows (a
+#     misspelled group name).
+#   - Each group is read where it is used, with the key list of UCLA ROMS
+#     (grep -rn "namelist */<group>/" src). A present group with a key it does
+#     not know, or a bad value, stops the run naming the group. The groups of
+#     CPU features the GPU does not have are read by src/host/cpu_only_groups.F90
+#     with the CPU's key lists (a misspelled key stops; an "on" value stops
+#     naming the key; the other values are read and not used).
+#   - The required groups are &param_settings, &grid_settings, &s_coord,
+#     &time_stepping, &initial_conditions, &simulation_name_settings,
+#     &eos_settings and &bottom_drag_settings. Their keys without a default stop
+#     the run when left out: LLm, MMm, nz, dt, ntimes, theta_s, theta_b, hc,
+#     rdrg, rdrg2, zob, rho0, inifile (unless
+#     ana_initial), ndtfast (unless fs_mode = 'implicit'; then 30), and a
+#     restoring rate whose switch is on. Every other group may be left out.
+#   - The groups and keys of the 0.16 namelist vocabulary are retired. UCLA
+#     ROMS's Tools-Roms/convert_cppdefs.py --namelist-only OLD -o NEW
+#     converts such a namelist; the GPU-only names below (n, ininame, nrrec,
+#     frcfile, n_passive, group tides_settings) are changed by hand.
 #
 # Keys added in later UCLA ROMS releases that roms_gpu reads (after
 # v0.1.3-beta; before, a namelist with them stopped at the read):
@@ -23,28 +50,34 @@
 #           gives a sponge on the tracers only. Output files carry the
 #           global attributes v_sponge, v_sponge_trc and their _units, as
 #           UCLA ROMS.
-#   after 0.16.0  &v_sponge_settings  use_boundary_sponge
-#           as UCLA ROMS (there it replaces the SPONGE cpp key): .true.
-#           (default) adds the sponge along the open boundaries with the
-#           maxima v_sponge and v_sponge_trc (no sponge if both are 0);
-#           .false. adds none, and the output files do not carry the
-#           v_sponge attributes. A negative v_sponge stops the run. UCLA
-#           ROMS 0.16.0 and earlier do not read the key: there the SPONGE
-#           cpp key decides, and a build without it ignores v_sponge.
+#   0.17.0  &v_sponge_settings  use_boundary_sponge is gone, as in UCLA ROMS:
+#           v_sponge = 0 and v_sponge_trc = 0 (or negative, which means
+#           v_sponge) is no sponge; the output files carry the v_sponge
+#           attributes when either is not 0. A negative v_sponge stops the
+#           run.
 #
-# GPU-only additions: the optional group &tile_settings (tile balancing),
-# &passive_tracers (n_passive, init_mode), and in
-# &param_settings the key n. Removed after v0.1.3-beta (unused; a namelist
-# that sets them now stops at the read): &param_settings nsub_x, nsub_e and
-# ntrc_bio (not UCLA ROMS keys), &bgc_settings nbgc_flx (UCLA ROMS still
-# reads it, unused, and its template does not set it). The GPU-only groups
-# &flux_frc_settings and &bulk_frc_settings (unused copies of
-# &surf_frc_settings keys) are no longer read, so they are ignored.
+# GPU-only additions (the section at the end of src/namelist.nml): the
+# optional group &tile_settings (tile balancing) and &passive_tracers
+# (init_mode only: 'zero', 'blob' or 'mirror_salt'; the number of generic
+# passive tracers is nt_passive in &param_settings), and in &implicit_fs the
+# GPU tuning keys listed below. UCLA ROMS accepts the two groups and ignores
+# them; it stops on the &implicit_fs keys, so the template does not list them.
+# Removed after v0.1.3-beta (a namelist that sets them now stops at the
+# read): &param_settings nsub_x, nsub_e and ntrc_bio (not UCLA ROMS keys),
+# &bgc_settings nbgc_flx (UCLA ROMS still reads it, unused, and its template
+# does not set it). The GPU-only groups &flux_frc_settings and
+# &bulk_frc_settings (unused copies of &surf_frc_settings keys) are no longer
+# read, so they are ignored (a group no reader knows stops the run, so remove
+# them). Names the GPU read before 0.17 and no longer does stop the run with
+# the new name: &param_settings n (now nz), &initial_conditions ininame (now
+# inifile) and nrrec (gone: a run starts from the last record of inifile),
+# &forcing_files frcfile (now frcfiles), the group &tides_settings (now
+# &tidal_frc_settings), &passive_tracers n_passive (now nt_passive) and
+# write_passive (now wrt_passive in &ts_output_settings).
 #
 # UCLA ROMS settings that roms_gpu reads but cannot honour stop the run at
 # start-up with a message naming the key (after v0.1.3-beta; before, they
 # were ignored or, for diag_uv and diag_trc, gave a warning):
-#   &ts_output_settings        wrt_temp_dia, wrt_salt_dia = .true.
 #   &diagnostics_settings      diag_uv, diag_trc = .true.
 #   &surf_flx_output_settings  wrt_swflx = .true.
 #   &implicit_fs               fs_selftest > 0 with fs_mode = 'implicit'
@@ -62,8 +95,42 @@
 #     namelist file.
 #
 # &nhmg_settings nhmg = .true. stops the run at start-up: roms_gpu has no
-# non-hydrostatic solver. (UCLA ROMS from its run-time NHMG switch,
-# unreleased; before, NHMG was a cpp key the GPU could not see.)
+# non-hydrostatic solver (a run-time switch in UCLA ROMS; before, NHMG was a
+# cpp key the GPU could not see).
+#
+# Groups of UCLA ROMS features the GPU does not have (&diagnostics_settings,
+# &particles_settings, &zslice_settings, &pipe_frc_settings, &nhmg_settings,
+# &frc_output_settings, &surf_flx_output_settings, &stdout_diag_settings): a
+# group that is present is read with UCLA ROMS's key list, so a misspelled
+# key stops the run; a switch that turns the feature on stops it naming the
+# key (do_zslice, pipe_source, floats, wrt_frc, wrt_smflx, wrt_stflx,
+# wrt_swflx, wrt_rstflx, diag_uv, diag_trc, ...). &extract_data_settings reads
+# the CPU's per-child arrays; the GPU extracts for one child, so a second
+# child stops. Two more keys of such features stop only where UCLA ROMS uses
+# them: river_analytical = .true. with river_source = .true., and ana_tides =
+# .true. with pot_tides or bry_tides on (UCLA ROMS ignores ana_tides without
+# tides). wrt_temp_dia and wrt_salt_dia are read and need no check of their
+# own: UCLA ROMS uses them only with diag_trc, which stops the run.
+#
+# Start-up checks copied from UCLA ROMS, which stop with its wording:
+#   - &surf_frc_settings absent: surf_frc_type = 'none' (no surface forcing);
+#     present without the key: 'bulk'. A restoring switch then needs the
+#     group (it needs 'bulk').
+#   - With wrt_file_rst = .true. (monthly_restarts stops), every output
+#     stream that is on (his, avg, random, cdr, cdr_lite, cdr_gas, upscale,
+#     the four BGC streams, extract, sponge) needs nrpf * output_period > 0
+#     that divides output_period_rst (UCLA ROMS precheck.F90).
+#   - dt must be a factor of output_period_his, output_period_avg and the
+#     four output_period_bgc_* of the streams that are on.
+#   - marbl_timestep: the step MARBL uses (marbl_timestep rounded to a
+#     multiple of dt) must not exceed 10800 s.
+#   - &pio_settings: pio_stride >= 1 and pio_direct_read 'on', 'off' or
+#     'verify' (UCLA ROMS checks them in a PIO build; the GPU then ignores
+#     them).
+#   - &implicit_fs with fs_mode = 'implicit': fs_mg_gather >= 0 and
+#     fs_mg_global_on 'all', 'node' or 'one' (read, otherwise unused).
+#   - &gamma2_settings gamma2 /= 1 stops unless the grid is doubly periodic
+#     (UCLA ROMS uses gamma2 at closed walls only).
 #
 # &surf_frc_settings check_bulk_frc_units = .true. (after v0.1.3-beta;
 # before, ignored): as UCLA ROMS, with bulk forcing, after the first step's
@@ -76,6 +143,10 @@
 # tracers in _his. It replaces write_passive in the GPU-only group
 # &passive_tracers; a namelist that still has that key stops at the read.
 #
+# Output defaults (as UCLA ROMS 0.17; the GPU's differed before): wrt_W is
+# .true., wrt_temp and wrt_salt are .false. (set them to .true. to write
+# temp and salt to _his), output_period_rst is 100 s.
+#
 # Averages of temperature and salinity: &ts_output_settings wrt_avg_temp
 # and wrt_avg_salt (default .false., as UCLA ROMS) put temp and salt in the
 # _avg file. As on UCLA ROMS, with MARBL the tracers selected by
@@ -84,46 +155,50 @@
 # wrt_avg_salt say. Before, the GPU averaged T and S only through that
 # list (without MARBL, never), which the default .false. keeps.
 #
-# MARBL forcing: logical keys in &bgc_settings (default .true.) switch the
-# reading of atmospheric xCO2 and nitrogen deposition from the forcing
-# files, as in UCLA ROMS after 0.16.0; before, UCLA ROMS selected them with
-# cpp keys (PCO2AIR_FORCING, NOX_FORCING, NHY_FORCING) and the GPU read what
-# the files held:
+# MARBL forcing: logical keys in &marbl_biogeochemistry_settings (default
+# .true.) switch the reading of atmospheric xCO2 and nitrogen deposition from
+# the forcing files, as in UCLA ROMS 0.17 (before 0.16.0 UCLA ROMS selected
+# them with cpp keys PCO2AIR_FORCING, NOX_FORCING, NHY_FORCING; in 0.16.0 they
+# were keys of &bgc_settings, where the GPU now stops on them):
 #   use_xco2air_forcing   xco2_air and xco2_air_alt; .false.: both are
 #                         xco2air_default (ppm, default 284.7)
 #   use_nox_forcing       nox; .false.: 0
 #   use_nhy_forcing       nhy; .false.: 0
 # A variable that is on and in no file stops the run; so do dust and iron,
-# which have no switch.
+# which have no switch. interp_bgc_frc is in the same group (read, not used;
+# see half-resolution forcing below).
 #
 # BGC output: &bgc_settings wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his and
 # wrt_bgc_dia_avg (default .false.) write _bgc, _bgc_avg, _bgc_dia and
-# _bgc_dia_avg with their output_period_bgc_* and nrpf_bgc_* (default 0: the
-# run stops if the stream is on), as UCLA ROMS. Before, the MARBL tracers and
-# diagnostics were in _his and only wrt_bgc_avg was honoured. Without MARBL
+# _bgc_dia_avg with their output_period_bgc_his, output_period_bgc_avg,
+# output_period_bgc_dia_his, output_period_bgc_dia_avg and nrpf_bgc_his,
+# nrpf_bgc_avg, nrpf_bgc_dia_his, nrpf_bgc_dia_avg (default 0: the run stops
+# if the stream is on), as UCLA ROMS 0.17. The 0.16 names
+# output_period_bgc_his_dia, nrpf_bgc_his_dia, output_period_bgc_avg_dia and
+# nrpf_bgc_avg_dia stop the run with the new name. Before, the MARBL tracers
+# and diagnostics were in _his and only wrt_bgc_avg was honoured. Without MARBL
 # (use_marbl = .false.) the switches do nothing, as on UCLA ROMS.
 #
 # Surface forcing: &surf_frc_settings surf_frc_type, as UCLA ROMS after
 # 0.16.0 (there it replaces the cpp keys BULK_FRC and ANA_SMFLUX, ANA_STFLUX,
 # ANA_SSFLUX, ANA_SRFLUX): 'bulk' (the default), 'flux' or 'none' (no surface
-# fluxes). It alone decides; before, the GPU used bulk forcing when the files
+# fluxes; without the group: 'none'; with the group and the key left out:
+# 'bulk'). It alone decides; before, the GPU used bulk forcing when the files
 # held its variables, flux forcing when they held sustr, svstr and shflux,
 # and none otherwise. Every variable of the chosen type must be in the
 # forcing files, as on UCLA ROMS (bulk: uwnd, vwnd, Tair, qair, rain, lwrad,
 # swrad; flux: sustr, svstr, shflux, swflux, swrad); before, rain, lwrad and
 # swrad (bulk) and swflux and swrad (flux) were 0 when missing. A flux-forced
 # case must set surf_frc_type = 'flux', and one without surface forcing
-# 'none'. The restoring switches need 'bulk'.
+# 'none'. The restoring switches need 'bulk', so they need the group.
 #
-# File layout: &pio_settings parallel_io, as UCLA ROMS after 0.16.0 (there
-# it goes with the build option make PIO=yes, which replaces the cpp key
-# PARALLEL_IO, and defaults to the build's value). .true. means joined files,
-# the only layout the GPU reads and writes, so it is the GPU's default, as in
-# a make PIO=yes build; .false. (UCLA ROMS's per-rank files, a build without
-# PIO) stops the run. The group is read in every run; pio_stride and
-# pio_direct_read (UCLA ROMS's PIO tuning) are read and ignored. UCLA ROMS's
-# template leaves parallel_io out, so a namelist made from it runs; one that
-# sets parallel_io = .false. must set .true. (or drop the key).
+# File layout: whether the files are joined or per rank is decided by the
+# build in UCLA ROMS (make PIO=yes), not by the namelist: &pio_settings
+# parallel_io is gone (a namelist that sets it stops, as on UCLA ROMS). The
+# GPU reads and writes joined files only, as a make PIO=yes build. The group
+# is read in every run; pio_stride and pio_direct_read (UCLA ROMS's PIO
+# tuning) are read and ignored. &param_settings mpi_masking is read and
+# ignored (see below).
 #
 # MARBL on or off: &marbl_biogeochemistry_settings use_marbl (default .false.;
 # a missing group is .false.), as UCLA ROMS after 0.16.0 (there it goes with
@@ -139,13 +214,18 @@
 # curvature term of the horizontal UP3 tracer flux at faces whose stencil
 # touches land; before, the GPU always did, so a case that should keep its
 # results must set upstream_ts_land_curv = .true. adv_isoneutral and
-# parabolic_splines = .true. stop the run (UCLA ROMS only). eos (UCLA ROMS
-# after 0.16.0; there it replaces the cpp keys NONLIN_EOS and SPLIT_EOS):
-# 'nonlinear' (the default) is the GPU's split nonlinear equation of state;
-# 'linear' (UCLA ROMS only, with &lin_rho_eos_settings) and any other value
-# stop the run. uv_adv and uv_cor (UCLA ROMS after 0.16.0; there they
-# replace the cpp keys UV_ADV and UV_COR; default .true.): momentum advection
-# and Coriolis, which the GPU always has; .false. stops the run.
+# parabolic_splines = .true. stop the run (UCLA ROMS only). uv_adv and uv_cor
+# (default .true.): momentum advection and Coriolis, which the GPU always has;
+# .false. stops the run.
+#
+# Equation of state and rho0: the required group &eos_settings, as UCLA ROMS
+# 0.17 (there eos replaces the cpp keys NONLIN_EOS and SPLIT_EOS, and the
+# groups &rho0_settings and &lin_rho_eos_settings are retired into it):
+# rho0 is required (the Boussinesq reference density, kg/m^3) and is a
+# run-time value, kept in constant memory; it is no longer a build constant,
+# and any value is accepted. eos = 'nonlinear' (the default) is the GPU's
+# split nonlinear equation of state; 'linear' (UCLA ROMS only) stops the run,
+# as does any other value. Tcoef, T0, Scoef and S0 are read and not used.
 #
 # Grid type, as UCLA ROMS after 0.16.0 (there they replace the cpp keys
 # SPHERICAL and CURVGRID): &grid_settings spherical and curvgrid (default
@@ -155,11 +235,12 @@
 # variable or with one that cannot be read as a character (e.g. a netCDF-4
 # string); before, the GPU did not read it.
 #
-# Vertical mixing, as UCLA ROMS after 0.16.0 (there the logicals replace the
-# cpp keys LMD_MIXING, LMD_KPP, LMD_BKPP, LMD_NONLOCAL, LMD_RIMIX and
-# LMD_CONVEC): &vertical_mixing_settings lmd_mixing, lmd_kpp, lmd_bkpp,
-# lmd_nonlocal and lmd_rimix (default .true.) and lmd_convec (default
-# .false.) are read. The GPU runs the defaults; any other value stops.
+# Vertical mixing, as UCLA ROMS 0.17: &vertical_mixing_settings vmix_scheme
+# ('lmd', the default, 'background' or 'analytical') replaces the logicals
+# lmd_mixing and ana_vmix (retired: the run stops with the new name). The GPU
+# has 'lmd'; 'background' and 'analytical' stop the run. lmd_kpp, lmd_bkpp,
+# lmd_nonlocal, lmd_rimix (default .true.) and lmd_convec (default .false.)
+# are read as UCLA ROMS; the GPU runs the defaults and any other value stops.
 #
 # Salinity and MPI masking, as UCLA ROMS after 0.16.0 (there they replace
 # the cpp keys SALINITY and MPI_MASKING): &param_settings salinity (default
@@ -168,58 +249,67 @@
 # drops all-land tiles and chooses its tiling) is read and ignored.
 #
 # Analytical cases and small switches, as UCLA ROMS after 0.16.0 (there
-# they replace the cpp keys ANA_GRID, ANA_INITIAL, ANA_VMIX, PACIFIC and
-# LINEAR_DRAG_ONLY): &grid_settings ana_grid, &initial_conditions
-# ana_initial and &vertical_mixing_settings ana_vmix (default .false.) are
-# read, and .true. stops the run: the GPU has no analytical grid, initial
-# state or vertical mixing. &v_sponge_settings sponge_profile = 'linear'
-# (the default, as before) or 'cosine' (UCLA ROMS's former PACIFIC); another
-# value stops. &bottom_drag_settings linear_drag = .true. (default .false.)
-# uses the linear drag rdrg even when zob > 0.
+# they replace the cpp keys ANA_GRID, ANA_INITIAL, PACIFIC and
+# LINEAR_DRAG_ONLY): &grid_settings ana_grid and &initial_conditions
+# ana_initial (default .false.) are read, and .true. stops the run: the GPU
+# has no analytical grid or initial state. &v_sponge_settings sponge_profile
+# = 'linear' (the default, as before) or 'cosine' (UCLA ROMS's former
+# PACIFIC); another value stops. &bottom_drag_settings linear_drag = .true.
+# (default .false.) uses the linear drag rdrg even when zob > 0.
 #
-# Periodic grids: the optional group &periodic_settings with the logicals
-# ew_periodic, ns_periodic (default .false.; one direction may be periodic
-# alone), as UCLA ROMS after 0.16.0; before, UCLA ROMS selected them with
-# its cpp keys EW_PERIODIC and NS_PERIODIC. The size of the grid file no
-# longer sets the periodicity: a grid file of LLm x MMm points (doubly
-# periodic, the GPU's layout) now needs both keys, and stops the run without
-# them. The grid file and the initial or restart file are each checked
-# against the keys: a closed direction needs LLm+2 (MMm+2) rho points; a
-# periodic one takes UCLA ROMS's layout, LLm+2 with the periodic copies as
-# first and last points (only the interior is read), or roms_gpu's LLm
-# (MMm). Any other size stops the run with the expected sizes. Output
-# files keep roms_gpu's layout (no boundary points in a periodic
-# direction), which UCLA ROMS cannot read.
+# Boundaries: the optional group &boundary_settings, as UCLA ROMS 0.17 (it
+# replaces &periodic_settings, &open_boundary_settings and &ubind_settings,
+# which are retired: a namelist with them stops, naming &boundary_settings;
+# before 0.16.0 UCLA ROMS selected all of it with cpp keys). Without the
+# group no direction is periodic and all four sides are open.
 #
-# Open boundaries: the optional group &open_boundary_settings, as UCLA ROMS
-# after 0.16.0; before, UCLA ROMS selected all of it with cpp keys (OBC_WEST,
-# ...) and the GPU opened the sides it found zeta or barotropic velocity data
-# for (with bry_tides and no boundary files, all four):
+# Periodic grids: the logicals ew_periodic, ns_periodic (default .false.; one
+# direction may be periodic alone). The size of the grid file does not set
+# the periodicity: a grid file of LLm x MMm points (doubly periodic, the GPU's
+# layout) needs both keys, and stops the run without them. The grid file and
+# the initial or restart file are each checked against the keys: a closed
+# direction needs LLm+2 (MMm+2) rho points; a periodic one takes UCLA ROMS's
+# layout, LLm+2 with the periodic copies as first and last points (only the
+# interior is read), or roms_gpu's LLm (MMm). Any other size stops the run
+# with the expected sizes. Output files keep roms_gpu's layout (no boundary
+# points in a periodic direction), which UCLA ROMS cannot read.
+#
+# Open boundaries:
 #   obc_west, obc_east, obc_south, obc_north   the open sides (default
 #       .true.; ignored, with a start-up line, in a periodic direction). The
 #       data of a closed side are ignored. A variable that is missing on an
-#       open side (zeta, ubar, vbar, u, v, temp, salt) stops the run; before,
-#       missing u, v, temp and salt were 0. So does a missing MARBL tracer
-#       (before, 0 on inflow); CDR_LITE and generic passive tracers may be
+#       open side (zeta, ubar, vbar, u, v, temp, salt) stops the run; so does
+#       a missing MARBL tracer; CDR_LITE and generic passive tracers may be
 #       absent and are then 0, as on UCLA ROMS. A namelist of a domain whose
 #       boundary files hold only some sides must set the others to .false.
 #   obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data,
 #   use_t_boundary_data   the GPU has only the defaults ('flather',
 #       'orlanski', 'orlanski', 'oblique', .true., .true.): with an open side,
 #       any other value of UCLA ROMS stops the run.
+#   ubind   the radiation-condition parameter (m/s); default 0, as UCLA ROMS
+#       (the GPU's default was 0.1 before 0.17: a case that needs it must
+#       set it).
 #
-# Surface restoring: logical keys in &surf_frc_settings (default .false.,
-# bulk forcing only) switch it on, as in UCLA ROMS after 0.16.0; before,
-# UCLA ROMS selected it with cpp keys. The coefficient group of a switch
-# that is on must be present (the run stops otherwise; before, the GPU
-# used 7.777 cm/day), as in UCLA ROMS:
-#   old CPU cpp key    &surf_frc_settings             coefficient group (cm/day)
-#   SFLX_CORR          sflx_corr = .true.             &sss_correction dSSSdt
-#   QCORRECTION        qcorrection = .true.           &sst_correction dSSTdt
-#   CFLX_CORR (MARBL)  cflx_corr = .true.             &dic_alk_correction dCdt
+# Surface restoring: the optional group &surface_restoring_settings, as UCLA
+# ROMS 0.17 (it replaces the switches sflx_corr, qcorrection, cflx_corr of
+# &surf_frc_settings and the groups &sss_correction, &sst_correction and
+# &dic_alk_correction, which are retired). The switches are .false. by
+# default; the rate of a switch that is on is required (no default; the GPU's
+# 7.777 cm/day was dropped) and the switches need surf_frc_type = 'bulk':
+#   switch           rate (cm/day)   0.16 names
+#   restore_sss      dSSSdt          sflx_corr, &sss_correction dSSSdt
+#   restore_sst      dSSTdt          qcorrection, &sst_correction dSSTdt
+#   restore_dic_alk  dCdt            cflx_corr, &dic_alk_correction dCdt
+#                    (restore_dic_alk also needs MARBL)
 # A forcing file holding the restoring data (sss, sst, sDIC/sALK)
 # while its switch is off gives a start-up warning. The restoring-flux
 # output (&surf_flx_output_settings wrt_rstflx) is not on the GPU.
+#
+# Other 0.17 names the GPU reads: &upscale_settings output_period_upscale and
+# nrpf_upscale (0.16: output_period_uscl, nrpf_uscl); &cdr_frc_settings
+# cdr_forcing_type = 'parameterized', 'depth_profiles' or '3d' (0.16: the
+# logicals cdr_forcing_parameterized, cdr_forcing_depth_profiles,
+# cdr_forcing_3d; cdr_source = .true. needs the key; default '').
 #
 # Pressure fluxes for nesting: &calc_pflx_settings calc_pflx and
 # pflx_timescale as UCLA ROMS (the group is optional here; absent means
@@ -266,9 +356,11 @@
 # fs_cor_metric, fs_pot_time, fs_pg_rho, fs_flather_zghost (fs_rho_inf =
 # 0, fs_nsub = 1, fs_pg_rho = fs_flather_zghost = .false. give the earlier
 # single step); UCLA ROMS's MPI-layout keys fs_mg_gather, fs_mg_global_on
-# and fs_exch_thin are read and not used; fs_selftest > 0 stops the run
+# and fs_exch_thin are read and not used (fs_mg_gather < 0 and an unknown
+# fs_mg_global_on stop the run, as UCLA ROMS); fs_selftest > 0 stops the run
 # (the GPU has no solver self-test).
-# GPU tuning settings (roms_gpu only): fs_gpu_gather, fs_gpu_coarse,
+# GPU tuning settings (roms_gpu only; UCLA ROMS stops on them, so they are
+# not in the template): fs_gpu_gather, fs_gpu_coarse,
 # fs_gpu_graph and fs_gpu_opt (layout and latency of the solve),
 # fs_gpu_timers (timing runs: FS_COST, FS_WIN). fs_stress_time is no
 # longer read (as in UCLA ROMS): a namelist that sets it stops at the
@@ -302,11 +394,12 @@
 # entries are used (as on the CPU, the other tracers mix with salinity's
 # diffusivity). Values beyond the number of tracers are ignored, as in UCLA
 # ROMS after 0.16.0. tnu2 is used per tracer, as UCLA ROMS: each
-# tracer's harmonic diffusivity is its tnu2 plus the v_sponge_trc ramp. Generic
-# passives added by the GPU-only &passive_tracers n_passive beyond nt_passive
-# take salinity's tnu2.
+# tracer's harmonic diffusivity is its tnu2 plus the v_sponge_trc ramp. With
+# &passive_tracers init_mode = 'mirror_salt' the tracer count is at least 1
+# (the mirror tracer, GPU only), and it takes salinity's tnu2.
 #
 # roms_gpu      UCLA ROMS namelist
 v0.1.0-beta     0.11.0
 v0.1.1-beta     0.11.0
 v0.1.2-beta     0.11.0
+next            0.17.0

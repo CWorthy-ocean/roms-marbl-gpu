@@ -18,11 +18,12 @@ module cdr_gas_out
   !    ddic_dco2_time = ddic_dalk_time (the record's forcing time, days).
   ! Not on the GPU yet: cdr_gas_monthly_averages (stops at start-up).
   use kinds
-  use his_io, only: output_fname, refdatestr
+  use his_io, only: output_fname, refdatestr, check_output_divides_rst
   use decomp_mod
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop, nml_off
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
   use io_server, only: IO_KIND_CDRGAS, io_init, io_init8, io_stage8_begin, io_stage8_2d, io_stage8_end
@@ -62,11 +63,10 @@ contains
     character(len=256) :: msg
     rewind(unit)
     read(unit, nml=cdr_gas_exch_output_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'CDR_GAS_EXCH_OUTPUT_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_cdr_gas_output_namelist'
-    endif
+    call nml_stop(ios, msg, 'CDR_GAS_EXCH_OUTPUT_SETTINGS')
     if (ios < 0) do_cdr_gas_exch_output = .false.
+    call nml_off('CDR_GAS_EXCH_OUTPUT_SETTINGS', 'cdr_gas_monthly_averages', &
+                 do_cdr_gas_exch_output .and. cdr_gas_monthly_averages, 'monthly CDR gas-exchange averages')
   end subroutine read_cdr_gas_output_namelist
 
   subroutine set_cdr_gas_output_root(out_root)
@@ -81,6 +81,7 @@ contains
     integer :: nxy, is, ie, js, je
     on = .false.
     if (.not. do_cdr_gas_exch_output) return
+    call check_output_divides_rst(do_cdr_gas_exch_output, output_period_cdr_gas, nrpf_cdr_gas, 'cdrgas')
     if (cdr_gas_monthly_averages) error stop 'init_cdr_gas_output: cdr_gas_monthly_averages is not on the GPU model yet'
     if (nrpf_cdr_gas < 1) error stop 'init_cdr_gas_output: nrpf_cdr_gas must be >= 1'
     call alt_co2_tracers(ialk, idic, ipo4, isio3)

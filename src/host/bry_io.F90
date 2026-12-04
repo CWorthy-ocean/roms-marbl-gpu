@@ -16,6 +16,7 @@ module bry_io
   use frc_io, only: case_frcfiles, case_nfrc, cyc_bracket, frc_file_ncid, cached_times, frc_run_ncid_path
   use passive_mod, only: ntp, n_marbl, passive_bry, passive_name, tb_west, tb_east, tb_south, tb_north
   use nc_io
+  use nml_util, only: nml_stop
   use arch_mod, only: sync_arch
   use pflx_mod, only: apply_sponge_tune, pf_w, pf_e, pf_s, pf_n
 #ifdef USE_CUDA
@@ -63,13 +64,13 @@ module bry_io
   ! (extracted by the parent as up_<side>/vp_<side>)
   type(series1d) :: ser_upw, ser_upe, ser_vps, ser_vpn
 
-  ! &open_boundary_settings: the sides the namelist asks to be open, and the
+  ! &boundary_settings: the sides the namelist asks to be open, and the
   ! scheme names, checked in init_bry (the GPU has one scheme)
   logical :: want_west = .true., want_east = .true., want_south = .true., want_north = .true.
   logical :: want_m3_data = .true., want_t_data = .true.
   character(len=16) :: scheme_m2 = 'flather', scheme_m3 = 'orlanski', scheme_t = 'orlanski', scheme_rad = 'oblique'
 
-  public :: read_open_boundary_namelist
+  public :: read_boundary_namelist
   public :: init_bry
   public :: set_bry_all
   public :: set_pflx_bry
@@ -78,25 +79,27 @@ module bry_io
 
 contains
 
-  subroutine read_open_boundary_namelist(unit)
-    ! Optional group &open_boundary_settings (absent: every side open, with
-    ! the schemes of the GPU), as the CPU (open_boundary_mod.F90).
+  subroutine read_boundary_namelist(unit, ew_periodic, ns_periodic)
+    ! Optional group &boundary_settings (absent: not periodic, every side
+    ! open, the schemes of the GPU), as the CPU (open_boundary_mod.F90): the
+    ! periodic directions (returned), the open sides and their schemes (kept
+    ! here, checked in init_bry: the GPU has one scheme) and ubind (gpu_state).
     integer, intent(in) :: unit
+    logical, intent(out) :: ew_periodic, ns_periodic
     integer :: ios
     character(len=512) :: msg
     logical :: obc_west, obc_east, obc_south, obc_north, use_m3_boundary_data, use_t_boundary_data
     character(len=16) :: obc_m2, obc_m3, obc_t, obc_rad
-    namelist /open_boundary_settings/ obc_west, obc_east, obc_south, obc_north, &
-                                      obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data
+    namelist /boundary_settings/ ew_periodic, ns_periodic, obc_west, obc_east, obc_south, obc_north, &
+                                 obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data, ubind
+    ew_periodic = .false.; ns_periodic = .false.
     obc_west = .true.; obc_east = .true.; obc_south = .true.; obc_north = .true.
     obc_m2 = 'flather'; obc_m3 = 'orlanski'; obc_t = 'orlanski'; obc_rad = 'oblique'
     use_m3_boundary_data = .true.; use_t_boundary_data = .true.
+    ubind = 0.0_rp
     rewind(unit)
-    read(unit, nml=open_boundary_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'OPEN_BOUNDARY_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_open_boundary_namelist'
-    endif
+    read(unit, nml=boundary_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'BOUNDARY_SETTINGS')
     call check_choice('obc_m2', obc_m2, [character(len=16) :: 'flather', 'specified', 'gradient'])
     call check_choice('obc_m3', obc_m3, [character(len=16) :: 'orlanski', 'gradient'])
     call check_choice('obc_t', obc_t, [character(len=16) :: 'orlanski', 'gradient'])
@@ -110,11 +113,11 @@ contains
     subroutine check_choice(key, val, allowed)
       character(len=*), intent(in) :: key, val, allowed(:)
       if (any(allowed == val)) return
-      write(*,'(5a)') 'OPEN_BOUNDARY_SETTINGS: ', key, " = '", trim(val), "' is not a choice"
-      error stop 'read_open_boundary_namelist'
+      write(*,'(5a)') 'BOUNDARY_SETTINGS: ', key, " = '", trim(val), "' is not a choice"
+      error stop 'read_boundary_namelist'
     end subroutine check_choice
 
-  end subroutine read_open_boundary_namelist
+  end subroutine read_boundary_namelist
 
   subroutine check_schemes()
     ! With an open side, stop on a scheme of the CPU that the GPU does not have.
@@ -134,23 +137,23 @@ contains
       key = 'use_t_boundary_data'
     endif
     if (len_trim(key) == 0) return
-    write(*,'(3a)') 'OPEN_BOUNDARY_SETTINGS: ', trim(key), ' is not at its default: the GPU model has only'
+    write(*,'(3a)') 'BOUNDARY_SETTINGS: ', trim(key), ' is not at its default: the GPU model has only'
     write(*,'(a)') "  obc_m2 = 'flather', obc_m3 = 'orlanski', obc_t = 'orlanski', obc_rad = 'oblique' and boundary data for all"
-    error stop 'open_boundary_settings: scheme not available on the GPU (see above)'
+    error stop 'boundary_settings: scheme not available on the GPU (see above)'
   end subroutine check_schemes
 
   subroutine init_bry()
     integer(ip) :: m, nmiss
     integer :: nabsent
-    ! the open sides: as asked (&open_boundary_settings), never in a periodic direction
+    ! the open sides: as asked (&boundary_settings), never in a periodic direction
     obc_west  = want_west .and. .not. decomp%periodic_x
     obc_east  = want_east .and. .not. decomp%periodic_x
     obc_south = want_south .and. .not. decomp%periodic_y
     obc_north = want_north .and. .not. decomp%periodic_y
     if (decomp%periodic_x .and. (want_west .or. want_east)) &
-         write(*,'(a)') 'OPEN_BOUNDARY_SETTINGS: obc_west and obc_east ignored (periodic in the west-east direction)'
+         write(*,'(a)') 'BOUNDARY_SETTINGS: obc_west and obc_east ignored (periodic in the west-east direction)'
     if (decomp%periodic_y .and. (want_south .or. want_north)) &
-         write(*,'(a)') 'OPEN_BOUNDARY_SETTINGS: obc_south and obc_north ignored (periodic in the south-north direction)'
+         write(*,'(a)') 'BOUNDARY_SETTINGS: obc_south and obc_north ignored (periodic in the south-north direction)'
     have_bry = obc_west .or. obc_east .or. obc_south .or. obc_north
     if (have_bry) call check_schemes()
     ! the data of the open sides, all of which must be there (as on the CPU)
@@ -211,7 +214,7 @@ contains
            ' tracers (missing ones use 0 on inflow)'
     endif
     if (nabsent > 0) then
-      write(*,'(a)') 'OPEN_BOUNDARY_SETTINGS: a side is open (obc_west, obc_east, obc_south, obc_north; default .true.)'
+      write(*,'(a)') 'BOUNDARY_SETTINGS: a side is open (obc_west, obc_east, obc_south, obc_north; default .true.)'
       write(*,'(a)') '  but its boundary data above are in no forcing file; close the side (.false.) or add the data'
       error stop 'init_bry: boundary data missing (see above)'
     endif

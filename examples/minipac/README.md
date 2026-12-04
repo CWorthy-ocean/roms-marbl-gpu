@@ -28,8 +28,10 @@ link to wherever they live:
   201007), `PACMED12km_v2ni_boundary-bgc-unified_clim.nc`
 - tides: `PACMED12km_v2ni_tidal.nc`
 
-The namelist uses the same groups and keys as UCLA ROMS, plus `np_xi` and
-`np_eta` (the GPU tiles), `nt_bgc` (MARBL tracers) and `nt_passive`.
+The namelist uses the UCLA ROMS 0.17 groups and keys (`src/namelist.nml` is
+the template with every key and its default). Keys that are not at their
+default and that the case needs are written out, for example `rho0` in
+`&eos_settings`.
 
 ## Run
 

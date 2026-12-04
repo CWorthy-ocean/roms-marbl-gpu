@@ -21,11 +21,12 @@ module avg_out
   ! the CPU). Temperature, salinity and the CDR_LITE tracers go to the
   ! ocean file, the MARBL tracers to the BGC files.
   use kinds
-  use his_io, only: output_fname, refdatestr, wrt_avg_temp, wrt_avg_salt, def_avg_times
+  use his_io, only: output_fname, refdatestr, check_dt_factor, check_output_divides_rst, wrt_avg_temp, wrt_avg_salt, def_avg_times
   use decomp_mod
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
   use io_server, only: IO_KIND_AVG, io_init, io_init8, io_stage8_begin, io_stage8_2d, io_stage8_3d, io_stage8_end
@@ -68,6 +69,7 @@ contains
   subroutine read_avg_namelist(unit)
     integer, intent(in) :: unit
     integer :: ios
+    character(len=512) :: msg
     real(rp) :: output_period_rst, output_period_his
     integer :: nrpf_his
     logical :: wrt_file_rst, wrt_file_his, monthly_restarts, wrt_Z, wrt_Ub, wrt_Vb, wrt_U, wrt_V, &
@@ -83,8 +85,8 @@ contains
     wrt_avg_R = .true.; wrt_avg_O = .true.; wrt_avg_W = .true.; wrt_avg_Akv = .true.; wrt_avg_Akt = .true.
     wrt_avg_Aks = .true.; wrt_avg_Hbls = .true.; wrt_avg_Hbbl = .true.
     rewind(unit)
-    read(unit, nml=basic_output_settings, iostat=ios)
-    if (ios > 0) error stop 'read_avg_namelist: basic_output_settings'
+    read(unit, nml=basic_output_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'BASIC_OUTPUT_SETTINGS')
     wz = wrt_avg_Z; wub = wrt_avg_Ub; wvb = wrt_avg_Vb; wu = wrt_avg_U; wv = wrt_avg_V; wr = wrt_avg_R
     wo = wrt_avg_O; ww = wrt_avg_W; wakv = wrt_avg_Akv; wakt = wrt_avg_Akt; waks = wrt_avg_Aks
     whbl = wrt_avg_Hbls; whbbl = wrt_avg_Hbbl
@@ -164,8 +166,8 @@ contains
     integer :: is, ie, js, je, nz, m, nxy, n2, n3, nw
     on = wrt_file_avg
     if (.not. on) return
-    if (on .and. abs(output_period_avg / dt - anint(output_period_avg / dt)) > 1.0e-9_rp) &
-      error stop 'init_avg_output: dt is not a factor of output_period_avg'
+    call check_dt_factor(wrt_file_avg, output_period_avg, 'output_period_avg')
+    call check_output_divides_rst(wrt_file_avg, output_period_avg, nrpf_avg, 'avg')
     if (nrpf_avg < 1) error stop 'init_avg_output: nrpf_avg must be >= 1'
     ir0 = merge(0, 1, decomp%edge_w); ir1 = merge(decomp%nx + 1, decomp%nx, decomp%edge_e)
     jr0 = merge(0, 1, decomp%edge_s); jr1 = merge(decomp%ny + 1, decomp%ny, decomp%edge_n)

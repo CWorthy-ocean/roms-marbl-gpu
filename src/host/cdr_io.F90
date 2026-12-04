@@ -45,7 +45,7 @@ module cdr_io
   ! records are bracketed and weighted as the CPU's set_frc_data at the
   ! corrector's forcing time (n+1/2), the only one the tracer source uses.
   use kinds
-  use nc_io, only: iomsg_text
+  use nml_util, only: nml_stop
   use decomp_mod, only: decomp
   use gpu_state
   use time_state
@@ -95,28 +95,43 @@ module cdr_io
 contains
 
   subroutine read_cdr_namelist(unit)
-    ! &cdr_frc_settings as the CPU. A namelist without the group has no
-    ! releases.
+    ! &cdr_frc_settings as the CPU (cdr_frc.F90). A namelist without the
+    ! group has no releases. cdr_forcing_type sets the three mode logicals.
     integer, intent(in) :: unit
     integer :: ios
     character(len=256) :: msg
+    character(len=16) :: cdr_forcing_type
     namelist /cdr_frc_settings/ cdr_file, cdr_ncdr_parm, cdr_nz_chd, cdr_source, &
-         cdr_forcing_depth_profiles, cdr_forcing_3d, cdr_forcing_parameterized, &
-         cdr_time_interpolation, cdr_relocate_to_wet_pts, cdr_volume
+         cdr_forcing_type, cdr_time_interpolation, cdr_relocate_to_wet_pts, cdr_volume
     cdr_source = .false.
+    cdr_forcing_type = ''
     rewind(unit)
     read(unit, nml=cdr_frc_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'CDR_FRC_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_cdr_namelist'
-    endif
+    call nml_stop(ios, msg, 'CDR_FRC_SETTINGS')
     if (ios < 0) cdr_source = .false.
+    select case (trim(cdr_forcing_type))
+    case ('')
+    case ('parameterized')
+      cdr_forcing_parameterized = .true.
+    case ('depth_profiles')
+      cdr_forcing_depth_profiles = .true.
+    case ('3d')
+      cdr_forcing_3d = .true.
+    case default
+      write(*,'(a)') "ERROR: CDR_FRC_SETTINGS cdr_forcing_type = '"//trim(cdr_forcing_type)// &
+                     "' is not a choice: use 'parameterized', 'depth_profiles' or '3d'"
+      error stop 'read_cdr_namelist: cdr_forcing_type'
+    end select
     if (.not. cdr_source) return
-    if (count([cdr_forcing_parameterized, cdr_forcing_depth_profiles, cdr_forcing_3d]) /= 1) &
-      error stop 'read_cdr_namelist: cdr_source needs exactly one of cdr_forcing_parameterized, '// &
-                 'cdr_forcing_depth_profiles and cdr_forcing_3d'
-    if (cdr_volume .and. .not. cdr_forcing_parameterized) &
-      error stop 'read_cdr_namelist: cdr_volume = .true. requires cdr_forcing_parameterized = .true.'
+    if (len_trim(cdr_forcing_type) == 0) then
+      write(*,'(a)') "ERROR: CDR_FRC_SETTINGS cdr_source = .true. needs cdr_forcing_type: "// &
+                     "'parameterized', 'depth_profiles' or '3d'"
+      error stop 'read_cdr_namelist: cdr_forcing_type'
+    endif
+    if (cdr_volume .and. .not. cdr_forcing_parameterized) then
+      write(*,'(a)') "ERROR: CDR_FRC_SETTINGS cdr_volume = .true. requires cdr_forcing_type = 'parameterized'"
+      error stop 'read_cdr_namelist: cdr_volume'
+    endif
     if (cdr_forcing_parameterized .and. cdr_ncdr_parm <= 0) error stop 'read_cdr_namelist: cdr_ncdr_parm must be > 0'
   end subroutine read_cdr_namelist
 
@@ -509,7 +524,7 @@ contains
     integer, allocatable :: fall(:), rall(:)
     integer(ip) :: ia, id
     ia = find_passive('ALK'); id = find_passive('DIC')
-    if (ia == 0 .or. id == 0) error stop 'init_cdr: cdr_forcing_3d forces MARBL''s ALK and DIC and needs MARBL'
+    if (ia == 0 .or. id == 0) error stop 'init_cdr: cdr_forcing_type = ''3d'' forces MARBL''s ALK and DIC and needs MARBL'
     allocate(tall(100000), fall(100000), rall(100000))
     nrec = 0
     do f = 1, case_nfrc

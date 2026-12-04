@@ -86,17 +86,15 @@ module passive_mod
 
 contains
 
-  subroutine read_passive_namelist(unit, n_from_param)
-    ! Group passive_tracers is optional; nt_passive from param_settings
-    ! is the count unless overridden here.
+  subroutine read_passive_namelist(unit, nt_passive)
+    ! Group passive_tracers (GPU only, optional): init_mode. The number of
+    ! generic passive tracers is nt_passive of param_settings.
     integer, intent(in) :: unit
-    integer(ip), intent(in) :: n_from_param
+    integer(ip), intent(in) :: nt_passive
     integer :: ios, i
-    integer(ip) :: n_passive
     character(len=16) :: init_mode
     character(len=512) :: msg
-    namelist /passive_tracers/ n_passive, init_mode
-    n_passive = n_from_param
+    namelist /passive_tracers/ init_mode
     init_mode = 'zero'
     rewind(unit)
     read(unit, nml=passive_tracers, iostat=ios, iomsg=msg)
@@ -104,11 +102,10 @@ contains
       do i = 1, len(msg)                     ! nvfortran pads iomsg with NULs (as nc_io's iomsg_text)
         if (iachar(msg(i:i)) < 32) msg(i:i) = ' '
       enddo
-      write(*,'(2a)') 'PASSIVE_TRACERS: ', trim(msg)
-      write(*,'(a)') '  (write_passive is now wrt_passive, in &ts_output_settings)'
+      write(*,'(2a)') 'ERROR: could not read PASSIVE_TRACERS section of namelist file: ', trim(msg)
       error stop 'passive_tracers namelist: read error'
     endif
-    ntp = max(n_passive, 0_ip)
+    ntp = max(nt_passive, 0_ip)
     passive_init = init_mode
     passive_mirror = (trim(passive_init) == 'mirror_salt')
     if (passive_mirror .and. ntp < 1) ntp = 1

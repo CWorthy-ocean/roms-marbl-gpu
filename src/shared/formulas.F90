@@ -6,12 +6,17 @@ module formulas
   private
 
   real(rp), parameter, public :: g = 9.81_rp
-  ! Used in host+device EOS/prsgrd math, so fixed at build time; the
-  ! namelist rho0 must match (checked in case_io).
-#ifndef ROMS_RHO0
-#define ROMS_RHO0 1000.0
+  ! Boussinesq reference density (&eos_settings rho0), read at start-up: rho0
+  ! in constant memory for the device functions below (jackett_*, surface_P),
+  ! rho0_host for host code (host code cannot use a constant variable in an
+  ! expression). Call set_rho0 once, before any kernel that uses rho0 runs.
+#ifdef USE_CUDA
+  real(rp), constant, public :: rho0
+#else
+  real(rp), public :: rho0
 #endif
-  real(rp), parameter, public :: rho0 = real(ROMS_RHO0, rp)
+  real(rp), public :: rho0_host = 1000.0_rp
+  public :: set_rho0
   real(rp), parameter, public :: AM3_crv = 1.0_rp / 6.0_rp
 
   ! PAC/MiniPac EXTRAP_BAR_FLUXES coefficients (set_HUV1 / step2d).
@@ -147,6 +152,13 @@ module formulas
   public :: swr_band_atten
 
 contains
+
+  subroutine set_rho0(value)
+    ! Sets rho0 (on the device with the CUDA build) from the host.
+    real(rp), intent(in) :: value
+    rho0 = value
+    rho0_host = value
+  end subroutine set_rho0
 
 #ifdef USE_CUDA
   attributes(host, device) &
