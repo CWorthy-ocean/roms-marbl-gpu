@@ -18,6 +18,7 @@ module case_io
   use cdr_lite_io, only: read_cdr_lite_namelist, init_cdr_lite
   use cdr_lite_out, only: read_cdr_lite_output_namelist, set_cdr_lite_output_root, init_cdr_lite_output
   use random_out, only: read_random_namelist, set_random_output_root, init_random_output
+  use zslice_out, only: read_zslice_namelist, set_zslice_output_root, init_zslice_output
   use cdr_gas_out, only: read_cdr_gas_output_namelist, set_cdr_gas_output_root, init_cdr_gas_output
   use cdr_out, only: read_cdr_output_namelist, set_cdr_output_root, init_cdr_output
   use upscale_out, only: read_upscale_namelist, set_upscale_root, init_upscale_output
@@ -288,6 +289,7 @@ contains
     call read_cdr_lite_namelist(unit)
     call read_cdr_lite_output_namelist(unit)
     call read_random_namelist(unit)
+    call read_zslice_namelist(unit)
     call read_cdr_gas_output_namelist(unit)
     call read_cdr_output_namelist(unit)
     call read_upscale_namelist(unit)
@@ -316,6 +318,7 @@ contains
     case_output_root = resolve_path(nml_dir, output_root_name)
     call set_cdr_lite_output_root(case_output_root)
     call set_random_output_root(case_output_root)
+    call set_zslice_output_root(case_output_root)
     call set_cdr_gas_output_root(case_output_root)
     call set_cdr_output_root(case_output_root)
     call set_upscale_root(case_output_root)
@@ -1029,6 +1032,7 @@ contains
     call set_output_root(case_output_root, case_title)
     call init_output()
     call wall_stamp('history/restart output init')
+    call init_zslice_output()         ! z-slices (zslice_settings); its double capacity before any double record
     call set_avg_root(case_output_root)
     call init_avg_output()            ! before the outputs that write a double record at start-up
     call set_bgc_root(case_output_root)

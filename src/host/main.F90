@@ -8,6 +8,7 @@ program roms_gpu
   use his_io, only: maybe_wrt_output
   use cdr_lite_out, only: wrt_cdr_lite
   use random_out, only: wrt_random
+  use zslice_out, only: wrt_zslice
   use cdr_gas_out, only: wrt_cdr_gas, wrt_cdr_gas_final
   use cdr_out, only: wrt_cdr
   use avg_out, only: wrt_avg
@@ -110,6 +111,7 @@ program roms_gpu
         call wrt_random()
         call wrt_cdr_gas()
         call wrt_cdr()
+        call wrt_zslice()               ! as the CPU: after the CDR outputs, before wrt_bgc
         call wrt_bgc()
         call rt_toc(RT_OUTPUT)
         rt_nsteps = rt_nsteps + 1

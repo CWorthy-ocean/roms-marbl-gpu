@@ -46,7 +46,7 @@ contains
       call need_off('cdr_gas_exch_output_settings', 'cdr_gas_monthly_averages', 'monthly CDR gas-exchange averages')
     if (is_true('cdr_lite_output_settings', 'do_cdr_lite_output')) &
       call need_off('cdr_lite_output_settings', 'cdr_lite_monthly_averages', 'monthly CDR_LITE averages')
-    call need_off('zslice_settings', 'do_zslice', 'z-slice output')
+    ! zslice_settings (do_zslice) is on the GPU: zslice_out (instantaneous slices; zslice_avg stops there)
     call need_off('particles_settings', 'floats', 'particles (floats)')
     ! random_output_settings (do_random) is on the GPU: random_out, surface passive tracers
     call need_off('frc_output_settings', 'wrt_frc', 'forcing output')
