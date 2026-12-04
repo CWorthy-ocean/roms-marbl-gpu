@@ -52,9 +52,6 @@ contains
     logical :: wrt_smflx, wrt_stflx, wrt_swflx, sflx_avg, wrt_rstflx
     namelist /surf_flx_output_settings/ output_period_sflx, nrpf_sflx, wrt_smflx, wrt_stflx, wrt_swflx, &
          sflx_avg, wrt_rstflx
-    ! &stdout_diag_settings (diag_mod.F90): the format of the stdout diagnostics only
-    logical :: code_check_mode
-    namelist /stdout_diag_settings/ code_check_mode
 
     diag_uv = .false.; diag_trc = .false.
     rewind(unit); read(unit, nml=diagnostics_settings, iostat=ios, iomsg=msg)
@@ -94,9 +91,6 @@ contains
     call nml_off('SURF_FLX_OUTPUT_SETTINGS', 'wrt_stflx', wrt_stflx, 'surface tracer flux output')
     call nml_off('SURF_FLX_OUTPUT_SETTINGS', 'wrt_rstflx', wrt_rstflx, 'surface restoring flux output')
     call nml_off('SURF_FLX_OUTPUT_SETTINGS', 'wrt_swflx', wrt_swflx, 'surface water flux (P-E) output')
-
-    rewind(unit); read(unit, nml=stdout_diag_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'STDOUT_DIAG_SETTINGS')
   end subroutine read_cpu_only_groups
 
 end module cpu_only_groups

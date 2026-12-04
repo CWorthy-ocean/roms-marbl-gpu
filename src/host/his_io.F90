@@ -37,10 +37,10 @@ module his_io
   logical  :: wrt_O = .true., wrt_W = .true.
   logical  :: wrt_Akv = .true., wrt_Akt = .true., wrt_Aks = .true.
   logical  :: wrt_Hbls = .true., wrt_Hbbl = .true.
-  logical  :: wrt_temp = .false., wrt_salt = .false.
+  logical  :: wrt_temp = .true., wrt_salt = .true.
   ! &ts_output_settings: temperature and salinity in the averages file
-  ! (avg_out), as the CPU's wrt_t_avg; .false. when absent, as the CPU.
-  logical, public :: wrt_avg_temp = .false., wrt_avg_salt = .false.
+  ! (avg_out), as the CPU's wrt_t_avg; .true. when absent, as the CPU.
+  logical, public :: wrt_avg_temp = .true., wrt_avg_salt = .true.
 
   character(len=512) :: output_root = './output'
   character(len=256) :: output_title = 'roms_gpu'
@@ -53,11 +53,10 @@ module his_io
   real(rp), WORK_ATTR allocatable :: wvl(:,:,:)     ! true vertical velocity (wrt_W)
 
   ! Calendar, as the CPU's roms_read_write: model time is in seconds since
-  ! &reference_date_settings reference_date (default 2000/1/1). Output files
+  ! &time_stepping reference_date (default 2000/1/1). Output files
   ! are named <root>_<stream>.<YYYYMMDDHHMMSS>.nc, the model date at which
   ! the CPU creates the file (output_fname), and ocean_time carries
   ! long_name = refdatestr.
-  integer :: reference_date(3) = (/2000, 1, 1/)
   integer(8) :: ref_offset = 946684800_8           ! seconds from 1970/1/1 to reference_date
   character(len=21), public :: refdatestr = 'Time since 2000/01/01'
 
@@ -66,7 +65,7 @@ module his_io
   integer :: gxi, geta, gxi_u, geta_v           ! global file dimensions
 
   public :: read_output_namelist
-  public :: read_refdate_namelist
+  public :: set_reference_date
   public :: output_fname
   public :: def_avg_times
   public :: output_period_rst   ! the CPU's file-length check below
@@ -124,8 +123,8 @@ contains
     wrt_avg_O = .true.; wrt_avg_W = .true.; wrt_avg_Akv = .true.
     wrt_avg_Akt = .true.; wrt_avg_Aks = .true.
     wrt_avg_Hbls = .true.; wrt_avg_Hbbl = .true.
-    wrt_temp = .false.; wrt_salt = .false.
-    wrt_avg_temp = .false.; wrt_avg_salt = .false.
+    wrt_temp = .true.; wrt_salt = .true.
+    wrt_avg_temp = .true.; wrt_avg_salt = .true.
     wrt_temp_dia = .false.; wrt_salt_dia = .false.
     wrt_passive = .true.   ! generic passive and CDR_LITE tracers in _his, as the CPU
 
@@ -772,23 +771,17 @@ contains
     deallocate(tmp)
   end subroutine put_omega
 
-  subroutine read_refdate_namelist(unit)
-    ! &reference_date_settings reference_date = y, m, d (the CPU's
-    ! roms_read_write; absent: 2000/1/1). Names and attributes only: model
+  subroutine set_reference_date(reference_date)
+    ! reference_date = y, m, d, read from &time_stepping by case_io (the CPU's
+    ! roms_read_write; default 2000/1/1). Names and attributes only: model
     ! time comes from the initial file's ocean_time, as on the CPU.
-    integer, intent(in) :: unit
-    integer :: ios
-    character(len=512) :: msg
-    namelist /reference_date_settings/ reference_date
-    rewind(unit)
-    read(unit, nml=reference_date_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'REFERENCE_DATE_SETTINGS')
+    integer, intent(in) :: reference_date(3)
     ! the CPU's init_refdate
     ref_offset = 86400_8 * int(julian_day(reference_date(1), reference_date(2), reference_date(3)) - &
                                julian_day(1970, 1, 1), 8)
     write(refdatestr, '(A,I4,A,I0.2,A,I0.2)') 'Time since ', reference_date(1), '/', &
          reference_date(2), '/', reference_date(3)
-  end subroutine read_refdate_namelist
+  end subroutine set_reference_date
 
   integer function julian_day(y, m, d)
     ! the CPU's init_refdate (integer arithmetic, as written there)

@@ -22,7 +22,7 @@ module obc
 
   real(rp), parameter :: cx_lim = 0.292893218813452_rp
   real(rp), parameter :: eps = 1.0e-33_rp
-  ! CPU gamma2 (GAMMA2_SETTINGS): +1 free slip, -1 no slip, used by the
+  ! CPU gamma2 (HORIZONTAL_MIXING_SETTINGS): +1 free slip, -1 no slip, used by the
   ! closed-wall tangential copies. Only free slip is supported, as in the
   ! pmask of geom (and of the CPU, which ignores gamma2 there).
   real(rp), parameter :: gamma2 = 1.0_rp

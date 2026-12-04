@@ -23,7 +23,7 @@ module case_io
   use cdr_out, only: read_cdr_output_namelist, set_cdr_output_root, init_cdr_output
   use upscale_out, only: read_upscale_namelist, set_upscale_root, init_upscale_output
   use implicit_fs_gpu, only: fs_read_namelist
-  use his_io, only: read_output_namelist, read_refdate_namelist, set_output_root, init_output
+  use his_io, only: read_output_namelist, set_reference_date, set_output_root, init_output
   use avg_out, only: read_avg_namelist, set_avg_root, init_avg_output
   use bgc_out, only: read_bgc_namelist, set_bgc_root, init_bgc_output
   use extract_out, only: read_extract_namelist, init_extract
@@ -103,7 +103,7 @@ module case_io
   ! and C-Star writes them so. A fixed, generous length accepts any such list
   ! however the tracers are counted. Entries not given are 0, as on the CPU.
   integer, parameter :: nml_ntrc_max = 512
-  real(rp) :: case_tnu2(nml_ntrc_max) = 0.0_rp   ! &tracer_diff2 tnu2 (background)
+  real(rp) :: case_tnu2(nml_ntrc_max) = 0.0_rp   ! &horizontal_mixing_settings tnu2 (background)
   integer(ip) :: case_nt_passive = 0             ! param_settings nt_passive (the CPU's count)
 
   public :: read_namelist
@@ -121,6 +121,7 @@ contains
 
     integer(ip) :: llm, mmm, nz, np_xi, np_eta, nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor
     integer(ip) :: ndtfast_in, ntimes_in, ninfo
+    integer :: reference_date(3)   ! &time_stepping reference_date, handed to his_io
     real(rp) :: dt_in, theta_s_in, theta_b_in, hc_in
     real(rp) :: zob_in, rdrg_in, rdrg2_in, visc2_in, akv_bak_in, rho0_in
     real(rp) :: akt_bak_in(2)
@@ -226,7 +227,7 @@ contains
     endif
 
     call read_s_coord(unit, theta_s_in, theta_b_in, hc_in)
-    call read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo)
+    call read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo, reference_date)
     ninfo_steps = max(ninfo, 1)
     call read_eos_settings(unit, rho0_in)
     call read_optional_scalars(unit, zob_in, rdrg_in, rdrg2_in, visc2_in, &
@@ -258,9 +259,9 @@ contains
     apply_sponge_tune = .false.; wrt_sponge = .false.; sponge_avg = .true.   ! the CPU's defaults
     rewind(unit); read(unit, nml=sponge_tune_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'SPONGE_TUNE_SETTINGS')
-    call read_forcing_namelist(unit, nml_dir, case_periodic_x, case_periodic_y)
+    call read_forcing_namelist(unit, nml_dir)
     call read_tide_namelist(unit)
-    call read_refdate_namelist(unit)
+    call set_reference_date(reference_date)
     call read_output_namelist(unit)
     call read_avg_namelist(unit)
     call read_bgc_namelist(unit)
@@ -675,18 +676,24 @@ contains
     hc_in = hc
   end subroutine read_s_coord
 
-  subroutine read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo)
+  subroutine read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo, reference_date)
     ! Required group &time_stepping; dt and ntimes have no default, ndtfast
     ! none with the split free surface (checked once &implicit_fs is read).
+    ! reference_date goes to his_io (set_reference_date); code_check_mode only
+    ! formats the CPU's stdout diagnostics, so it is read and not used.
     integer, intent(in) :: unit
     real(rp), intent(inout) :: dt_in
     integer(ip), intent(inout) :: ndtfast_in, ntimes_in, ninfo
+    integer, intent(out) :: reference_date(3)
     integer :: ios
     character(len=512) :: msg
     real(rp) :: dt
     integer(ip) :: ndtfast, ntimes
-    namelist /time_stepping/ dt, ndtfast, ntimes, ninfo
+    logical :: code_check_mode
+    namelist /time_stepping/ dt, ndtfast, ntimes, ninfo, reference_date, code_check_mode
     dt = dt_in; ndtfast = ndtfast_in; ntimes = ntimes_in
+    reference_date = (/2000, 1, 1/)
+    code_check_mode = .false.
     rewind(unit)
     read(unit, nml=time_stepping, iostat=ios, iomsg=msg)
     call nml_stop_required(ios, msg, 'TIME_STEPPING')
@@ -752,12 +759,13 @@ contains
     namelist /bottom_drag_settings/ rdrg, rdrg2, zob, linear_drag
     namelist /vertical_mixing_settings/ akv_bak, akt_bak, vmix_scheme, &
                                         lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
-    namelist /lateral_visc_settings/ visc2
-    namelist /tracer_diff2/ tnu2
+    real(rp) :: gamma2
+    namelist /horizontal_mixing_settings/ visc2, tnu2, gamma2
     rdrg = rdrg_in; rdrg2 = rdrg2_in; zob = zob_in
     visc2 = visc2_in; akv_bak = akv_bak_in
     akt_bak = 0.0_rp; akt_bak(1:2) = akt_bak_in
     tnu2 = 0.0_rp
+    gamma2 = 1.0_rp
     linear_drag = .false.
     ! The LMD settings of UCLA ROMS (vmix_scheme and lmd_*), with its
     ! defaults: the GPU has vmix_scheme = 'lmd' with KPP surface and bottom
@@ -790,10 +798,12 @@ contains
       error stop 'read_namelist: lmd'
     endif
     call nml_off('VERTICAL_MIXING_SETTINGS', 'lmd_convec', lmd_convec, 'convective mixing')
-    rewind(unit); read(unit, nml=lateral_visc_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'LATERAL_VISC_SETTINGS')
-    rewind(unit); read(unit, nml=tracer_diff2, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'TRACER_DIFF2')
+    rewind(unit); read(unit, nml=horizontal_mixing_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'HORIZONTAL_MIXING_SETTINGS')
+    ! Closed walls: the GPU has free slip only (obc.F90 gamma2 = 1, as the CPU default).
+    ! The CPU uses gamma2 only at closed walls, so it is ignored on a doubly periodic grid.
+    if (gamma2 /= 1.0_rp .and. .not. (case_periodic_x .and. case_periodic_y)) &
+      error stop 'horizontal_mixing_settings: only gamma2 = 1 (free slip) is supported'
     zob_in = zob; rdrg_in = rdrg; rdrg2_in = rdrg2; visc2_in = visc2
     linear_drag_on = linear_drag
     akv_bak_in = akv_bak; akt_bak_in = akt_bak(1:2)
@@ -2029,10 +2039,8 @@ contains
     write(unit,'(a)') '&boundary_settings'
     write(unit,'(a)') '    obc_west = .false., obc_east = .false., obc_south = .false., obc_north = .false.'
     write(unit,'(a)') '/'
-    write(unit,'(a)') '&lateral_visc_settings'
+    write(unit,'(a)') '&horizontal_mixing_settings'
     write(unit,'(a)') '    visc2 = 0.0'
-    write(unit,'(a)') '/'
-    write(unit,'(a)') '&tracer_diff2'
     write(unit,'(a)') '    tnu2 = 0.0, 0.0'
     write(unit,'(a)') '/'
     write(unit,'(a)') '&eos_settings'

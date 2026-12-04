@@ -175,10 +175,9 @@ module frc_io
 
 contains
 
-  subroutine read_forcing_namelist(unit, nml_dir, periodic_x, periodic_y)
+  subroutine read_forcing_namelist(unit, nml_dir)
     integer,          intent(in) :: unit
     character(len=*), intent(in) :: nml_dir
-    logical,          intent(in) :: periodic_x, periodic_y
     integer :: ios, i
     character(len=512) :: msg
     character(len=512) :: frcfiles(max_frc)
@@ -186,8 +185,6 @@ contains
     namelist /forcing_files/ frcfiles
     namelist /surf_frc_settings/ surf_frc_type, interp_flux_frc, interp_bulk_frc, check_bulk_frc_units
     namelist /surface_restoring_settings/ restore_sss, dsssdt, restore_sst, dsstdt, restore_dic_alk, dcdt
-    real(rp) :: gamma2
-    namelist /gamma2_settings/ gamma2
 
     frcfiles = ''
     surf_frc_type = 'bulk'
@@ -222,14 +219,6 @@ contains
     if (restore_sss) dsssdt_ms = real(real(dsssdt, 4) / (100.0_4 * 86400.0_4), rp)
     if (restore_sst) dsstdt_ms = real(real(dsstdt, 4) / (100.0_4 * 86400.0_4), rp)
     if (restore_dic_alk) dcdt_ms = real(real(dcdt, 4) / (100.0_4 * 86400.0_4), rp)
-    ! Closed walls: the GPU has free slip only (obc.F90 gamma2 = 1, as the CPU default).
-    gamma2 = 1.0_rp
-    rewind(unit)
-    read(unit, nml=gamma2_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'GAMMA2_SETTINGS')
-    ! The CPU uses gamma2 only at closed walls, so it is ignored on a doubly periodic grid.
-    if (gamma2 /= 1.0_rp .and. .not. (periodic_x .and. periodic_y)) &
-      error stop 'gamma2_settings: only gamma2 = 1 (free slip) is supported'
 
     case_nfrc = 0
     do i = 1, max_frc

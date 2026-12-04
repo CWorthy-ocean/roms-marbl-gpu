@@ -15,7 +15,7 @@ module avg_out
   !    its window, avg_begin_time and avg_end_time.
   ! The tracers averaged are those the CPU flags (wrt_t_avg): temperature
   ! and salinity when &ts_output_settings wrt_avg_temp / wrt_avg_salt are
-  ! set; with MARBL also the tracers named in marbl_tracers_to_write, or
+  ! set (the default); with MARBL also the tracers named in marbl_tracers_to_write, or
   ! every tracer when the list names none (so with MARBL and an empty list,
   ! T and S are averaged whatever wrt_avg_temp / wrt_avg_salt say, as on
   ! the CPU). Temperature, salinity and the CDR_LITE tracers go to the
