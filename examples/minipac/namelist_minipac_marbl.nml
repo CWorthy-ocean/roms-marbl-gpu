@@ -41,11 +41,11 @@
     ntimes = 288
 /
 
-&rho0_settings
+&eos_settings
     rho0 = 1000.0
 /
 
-&ubind_settings
+&boundary_settings
     ubind = 0.1
 /
 
@@ -118,7 +118,7 @@
 &basic_output_settings
     monthly_restarts = .false.
     nrpf_avg = 1
-    nrpf_his = 100
+    nrpf_his = 12
     output_period_avg = 604800.0
     output_period_his = 21600.0
     output_period_rst = 259200.0
@@ -154,10 +154,10 @@
 /
 
 &bgc_settings
-    nrpf_bgc_his = 100
-    nrpf_bgc_his_dia = 100
+    nrpf_bgc_his = 12
+    nrpf_bgc_dia_his = 12
     output_period_bgc_his = 21600.0
-    output_period_bgc_his_dia = 21600.0
+    output_period_bgc_dia_his = 21600.0
     wrt_bgc_his = .true.
     wrt_bgc_dia_his = .true.
 /
