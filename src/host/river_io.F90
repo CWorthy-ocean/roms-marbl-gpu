@@ -21,6 +21,7 @@ module river_io
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop, nml_off
   use frc_io, only: case_frcfiles, case_nfrc, frc_file_ncid
   use passive_mod, only: ntp, ncdr, cpu_tracer_index
   use rivers_mod
@@ -57,16 +58,12 @@ contains
     river_source = .false.; river_analytical = .false.; nriv = 0
     rewind(unit)
     read(unit, nml=river_frc_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'RIVER_FRC_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_river_namelist'
-    endif
+    call nml_stop(ios, msg, 'RIVER_FRC_SETTINGS')
     if (ios < 0) then
       river_source = .false.
       return
     endif
-    if (river_source .and. river_analytical) &
-      error stop 'read_river_namelist: analytical rivers are not available on the GPU model'
+    call nml_off('RIVER_FRC_SETTINGS', 'river_analytical', river_source .and. river_analytical, 'analytical river forcing')
   end subroutine read_river_namelist
 
   subroutine init_rivers(grdname)

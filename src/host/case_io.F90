@@ -7,10 +7,12 @@ module case_io
   use geom, only: setup_metrics, set_depth, dump_vic, set_HUV, omega
   use rho_eos_mod, only: rho_eos
   use nc_io
+  use nml_util
   use host_buf, only: host_read_2d, host_read_3d
   use par_read, only: pr_begin, pr_flush, pr_take, pr_end, pr_taking, pr_store_2d, pr_store_3d, pr_store_3d_pt
   use frc_io, only: read_forcing_namelist, init_forcing, set_forces, close_frc_cache, init_cflx_corr
-  use bry_io, only: init_bry, set_bry_all, read_open_boundary_namelist
+  use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
+  use cpu_only_groups, only: read_cpu_only_groups
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
   use cdr_io, only: read_cdr_namelist, init_cdr, set_cdr_pred
@@ -29,7 +31,7 @@ module case_io
   use arch_mod, only: sync_arch
   use tile_balance, only: balance_cuts, uniform_cuts
   use halo_mod, only: halo_fill_2d, halo_fill_2d_s, halo_fill_3d_s, halo_fill_3d_t, halo_fill_3d_tp
-  use formulas, only: rho0_eos => rho0
+  use formulas, only: set_rho0
   use pflx_mod, only: calc_pflx, pflx_timescale, init_pflx, pflx_fill_slow_halos, u_slow, v_slow, p_slow
   use pflx_mod, only: apply_sponge_tune, sponge_timescale, nrpf_sponge, output_period_sponge, wrt_sponge, sponge_avg, &
                       init_sponge_tune
@@ -83,7 +85,6 @@ module case_io
   integer(ip), public :: case_ntp_est = 0
   integer(ip), public :: case_tile_xcut(64) = 0, case_tile_ycut(64) = 0
   integer(ip), public :: case_record = 1
-  integer(ip), public :: case_nrrec = -1
   character(len=8) :: case_sponge_profile = 'linear'   ! &v_sponge_settings sponge_profile
   logical,     public :: case_exact_restart = .false.
   logical :: ncid_has_uslow = .false., ncid_has_vslow = .false.   ! calc_pflx restart fields present
@@ -118,51 +119,45 @@ contains
     integer :: unit, ios
     character(len=512) :: msg, nml_dir
 
-    integer(ip) :: llm, mmm, nz, n, np_xi, np_eta, nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor
-    integer(ip) :: ndtfast_in, ntimes_in, ninfo, nrrec
+    integer(ip) :: llm, mmm, nz, np_xi, np_eta, nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor
+    integer(ip) :: ndtfast_in, ntimes_in, ninfo
     real(rp) :: dt_in, theta_s_in, theta_b_in, hc_in
     real(rp) :: zob_in, rdrg_in, rdrg2_in, visc2_in, akv_bak_in, rho0_in
     real(rp) :: akt_bak_in(2)
-    character(len=512) :: grdname, inifile, ininame, title, output_root_name
+    character(len=512) :: grdname, inifile, title, output_root_name
 
     logical :: salinity, mpi_masking
-    ! &pio_settings (UCLA ROMS): parallel_io says the files are joined, the
-    ! only layout the GPU reads and writes; as in UCLA ROMS its default is the
-    ! build's (.true. here, as in a make PIO=yes build), so it can be left
-    ! out; pio_stride and pio_direct_read tune UCLA ROMS's PIO and are read
-    ! and ignored
-    logical :: parallel_io
+    ! &pio_settings: pio_stride and pio_direct_read tune UCLA ROMS's PIO and
+    ! are read and ignored
     integer :: pio_stride
     character(len=16) :: pio_direct_read
-    namelist /pio_settings/ parallel_io, pio_stride, pio_direct_read
-    namelist /param_settings/ np_xi, np_eta, llm, mmm, nz, n, &
+    namelist /pio_settings/ pio_stride, pio_direct_read
+    namelist /param_settings/ np_xi, np_eta, llm, mmm, nz, &
                               nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor, salinity, mpi_masking
     logical :: ana_grid, ana_initial, spherical, curvgrid
     namelist /grid_settings/ grdname, ana_grid, spherical, curvgrid
-    namelist /initial_conditions/ inifile, ininame, nrrec, ana_initial
+    namelist /initial_conditions/ inifile, ana_initial
     namelist /simulation_name_settings/ output_root_name, title
-    namelist /ubind_settings/ ubind
-    logical  :: use_boundary_sponge
     real(rp) :: v_sponge, v_sponge_trc
     character(len=8) :: sponge_profile
-    namelist /v_sponge_settings/ use_boundary_sponge, v_sponge, v_sponge_trc, sponge_profile
+    namelist /v_sponge_settings/ v_sponge, v_sponge_trc, sponge_profile
     namelist /calc_pflx_settings/ calc_pflx, pflx_timescale
     namelist /sponge_tune_settings/ sponge_timescale, nrpf_sponge, output_period_sponge, apply_sponge_tune, wrt_sponge, &
                                     sponge_avg
+    logical :: ew_periodic, ns_periodic
 
-    llm = 32; mmm = 32; nz = 0; n = 0
+    llm = nml_unset_int; mmm = nml_unset_int; nz = nml_unset_int
     np_xi = 1; np_eta = 1
-    nt_passive = 0; nt_bgc = 0; nt_cdr_oae = 0; nt_cdr_dor = 0; nrrec = -1
+    nt_passive = 0; nt_bgc = 0; nt_cdr_oae = 0; nt_cdr_dor = 0
     salinity = .true.; mpi_masking = .false.
-    ininame = ''
-    dt_in = 100.0_rp; ndtfast_in = 60; ntimes_in = 1; ninfo = 1
-    theta_s_in = 6.0_rp; theta_b_in = 6.0_rp; hc_in = 250.0_rp
-    zob_in = 0.01_rp; rdrg_in = 0.0_rp; rdrg2_in = 0.0_rp; visc2_in = 0.0_rp
-    akv_bak_in = 0.0_rp; akt_bak_in = 0.0_rp; rho0_in = 1025.0_rp
-    grdname = ''; inifile = ''
+    dt_in = nml_unset; ndtfast_in = nml_unset_int; ntimes_in = nml_unset_int; ninfo = 1
+    theta_s_in = nml_unset; theta_b_in = nml_unset; hc_in = nml_unset
+    zob_in = nml_unset; rdrg_in = nml_unset; rdrg2_in = nml_unset; visc2_in = 0.0_rp
+    akv_bak_in = 0.0_rp; akt_bak_in = 0.0_rp; rho0_in = nml_unset
+    grdname = 'roms_grid.nc'; inifile = ''
     ana_grid = .false.; ana_initial = .false.
-    spherical = .true.; curvgrid = .true.   ! UCLA ROMS's defaults (its former cpp keys SPHERICAL, CURVGRID)
-    title = 'roms_gpu'; output_root_name = './output'
+    spherical = .true.; curvgrid = .true.
+    title = 'my roms run'; output_root_name = 'roms'
 
     case_nml = trim(path)
     nml_dir = dirname(path)
@@ -174,10 +169,10 @@ contains
     endif
 
     rewind(unit); read(unit, nml=param_settings, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      write(*,*) 'PARAM_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_namelist'
-    endif
+    call nml_stop_required(ios, msg, 'PARAM_SETTINGS')
+    call nml_require_int('PARAM_SETTINGS', 'LLm', llm)
+    call nml_require_int('PARAM_SETTINGS', 'MMm', mmm)
+    call nml_require_int('PARAM_SETTINGS', 'nz', nz)
     if (.not. salinity) then   ! UCLA ROMS: temperature-only runs
       write(*,'(a)') 'ERROR: PARAM_SETTINGS salinity = .false.: temperature-only runs are UCLA ROMS only;'// &
                      ' the GPU always carries salinity'
@@ -185,24 +180,28 @@ contains
     endif
     ! mpi_masking (UCLA ROMS: drop all-land tiles and choose its tiling) is
     ! read and ignored: it only sets how UCLA ROMS splits the domain
-    parallel_io = .true.; pio_stride = 1; pio_direct_read = 'on'
+    pio_stride = 1; pio_direct_read = 'on'
     rewind(unit); read(unit, nml=pio_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'PIO_SETTINGS')
-    if (.not. parallel_io) then   ! UCLA ROMS: per-rank files (a build without make PIO=yes)
-      write(*,'(a)') 'ERROR: PIO_SETTINGS parallel_io = .false.: per-rank (partitioned) files are UCLA ROMS only;'// &
-                     ' the GPU reads and writes joined files: set parallel_io = .true. (or leave it out)'
-      error stop 'read_namelist: parallel_io'
+    ! Checked as the CPU's PIO build does (pio_roms.F90 read_nml_pio); the values are otherwise unused.
+    if (pio_stride < 1) then
+      write(*,'(a)') 'ERROR [pio_roms/read_nml_pio]: pio_stride must be >= 1'
+      error stop 'read_namelist: pio_stride'
     endif
-    call read_periodic_settings(unit)
+    if (pio_direct_read /= 'on' .and. pio_direct_read /= 'off' .and. pio_direct_read /= 'verify') then
+      write(*,'(3a)') "ERROR [pio_roms/read_nml_pio]: pio_direct_read must be 'on', 'off' or 'verify', not '", &
+                      trim(pio_direct_read), "'"
+      error stop 'read_namelist: pio_direct_read'
+    endif
+    call read_boundary_namelist(unit, ew_periodic, ns_periodic)
+    case_periodic_x = ew_periodic
+    case_periodic_y = ns_periodic
     call read_numerics_settings(unit)
     call set_cdr_lite(nt_cdr_oae, nt_cdr_dor)
     case_nt_passive = max(nt_passive, 0_ip)
 
     rewind(unit); read(unit, nml=grid_settings, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      write(*,*) 'GRID_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_namelist'
-    endif
+    call nml_stop_required(ios, msg, 'GRID_SETTINGS')
     if (ana_grid) then   ! UCLA ROMS: the case's ana_grid.h
       write(*,'(a)') 'ERROR: GRID_SETTINGS ana_grid = .true.: analytical grids (ana_grid.h) are UCLA ROMS only;'// &
                      ' the GPU reads the grid from grdname'
@@ -215,56 +214,51 @@ contains
     endif
 
     rewind(unit); read(unit, nml=initial_conditions, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      write(*,*) 'INITIAL_CONDITIONS: ', trim(iomsg_text(msg))
-      error stop 'read_namelist'
-    endif
+    call nml_stop_required(ios, msg, 'INITIAL_CONDITIONS')
     if (ana_initial) then   ! UCLA ROMS: the case's ana_init.h
       write(*,'(a)') 'ERROR: INITIAL_CONDITIONS ana_initial = .true.: analytical initial states (ana_init.h) are'// &
                      ' UCLA ROMS only; the GPU reads the initial state from inifile'
       error stop 'read_namelist: ana_initial'
     endif
+    if (len_trim(inifile) == 0) then
+      write(*,'(a)') 'ERROR: INITIAL_CONDITIONS inifile is required (no default) unless ana_initial = .true.'
+      error stop 'read_namelist: inifile'
+    endif
 
     call read_s_coord(unit, theta_s_in, theta_b_in, hc_in)
     call read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo)
     ninfo_steps = max(ninfo, 1)
+    call read_eos_settings(unit, rho0_in)
     call read_optional_scalars(unit, zob_in, rdrg_in, rdrg2_in, visc2_in, &
-                               akv_bak_in, akt_bak_in, rho0_in)
-    rewind(unit); read(unit, nml=ubind_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'UBIND_SETTINGS')
-    call read_open_boundary_namelist(unit)
-    use_boundary_sponge = .true.
+                               akv_bak_in, akt_bak_in)
     v_sponge = 0.0_rp
-    v_sponge_trc = -1.0_rp     ! the CPU's default: negative (or absent) = v_sponge
+    v_sponge_trc = -1.0_rp     ! negative (or absent) = v_sponge, as the CPU
     sponge_profile = 'linear'
     rewind(unit); read(unit, nml=v_sponge_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'V_SPONGE_SETTINGS')
-    if (ios /= 0) v_sponge = 0.0_rp
-    if (v_sponge_trc < 0.0_rp) v_sponge_trc = v_sponge   ! as the CPU (scalars.F90)
-    if (v_sponge < 0.0_rp) error stop 'v_sponge_settings: v_sponge must not be negative'
+    if (v_sponge < 0.0_rp) then
+      write(*,'(a)') 'ERROR: V_SPONGE_SETTINGS v_sponge must not be negative'
+      error stop 'read_namelist: v_sponge'
+    endif
     if (sponge_profile /= 'linear' .and. sponge_profile /= 'cosine') then
       write(*,'(3a)') "ERROR: V_SPONGE_SETTINGS sponge_profile = '", trim(sponge_profile), &
                       "' is not a choice: use 'linear' or 'cosine'"
       error stop 'read_namelist: sponge_profile'
     endif
+    if (v_sponge_trc < 0.0_rp) v_sponge_trc = v_sponge   ! as the CPU (scalars.F90)
     case_sponge_profile = sponge_profile
-    call set_sponge_global_atts(use_boundary_sponge, v_sponge, v_sponge_trc)
-    if (.not. use_boundary_sponge) then   ! apply_sponge then adds nothing
-      v_sponge = 0.0_rp; v_sponge_trc = 0.0_rp
-    endif
+    call set_sponge_global_atts(v_sponge, v_sponge_trc)
     case_v_sponge = v_sponge
     case_v_sponge_trc = v_sponge_trc
     ! pressure fluxes for nesting (optional group; absent: off)
     calc_pflx = .false.; pflx_timescale = 0.0_rp
     rewind(unit); read(unit, nml=calc_pflx_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'CALC_PFLX_SETTINGS')
-    if (ios /= 0) calc_pflx = .false.
     ! child side: sponge tuning (optional group; absent: off)
     apply_sponge_tune = .false.; wrt_sponge = .false.; sponge_avg = .true.   ! the CPU's defaults
     rewind(unit); read(unit, nml=sponge_tune_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'SPONGE_TUNE_SETTINGS')
-    if (ios /= 0) apply_sponge_tune = .false.
-    call read_forcing_namelist(unit, nml_dir)
+    call read_forcing_namelist(unit, nml_dir, case_periodic_x, case_periodic_y)
     call read_tide_namelist(unit)
     call read_refdate_namelist(unit)
     call read_output_namelist(unit)
@@ -282,16 +276,21 @@ contains
     call read_cdr_output_namelist(unit)
     call read_upscale_namelist(unit)
     call fs_read_namelist(unit)           ! &implicit_fs: implicit free surface when fs_mode = 'implicit'
+    call read_cpu_only_groups(unit)       ! groups of UCLA ROMS features the GPU model does not have
+    if (ndtfast_in == nml_unset_int) then ! as the CPU (check_ndtfast): the implicit free surface does not use it
+      if (.not. fs_on) then
+        write(*,'(a)') "ERROR: TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)"
+        error stop 'read_namelist: ndtfast'
+      endif
+      ndtfast_in = 30
+    endif
     case_ntp_est = nt_bgc + ntp + ncdr        ! MARBL + generic + CDR_LITE (ntp = nt_passive here)
 
     rewind(unit); read(unit, nml=simulation_name_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'SIMULATION_NAME_SETTINGS')
+    call nml_stop_required(ios, msg, 'SIMULATION_NAME_SETTINGS')
     call read_tile_settings(unit)   ! optional group; before the unit is closed
     close(unit)
 
-    if (nz <= 0) nz = n
-    if (nz <= 0) nz = 16
-    if (len_trim(inifile) == 0) inifile = ininame
     case_llm = llm
     case_mmm = mmm
     case_nz = nz
@@ -299,13 +298,8 @@ contains
     case_npy = np_eta
     case_grdname = resolve_path(nml_dir, grdname)
     case_inifile = resolve_path(nml_dir, inifile)
-    case_nrrec = nrrec
     rho0_case = rho0_in
-    if (abs(rho0_in - rho0_eos) > 1.0e-6_rp) then
-      write(*,'(a,f10.4,a,f10.4,a)') 'case_io: namelist rho0 =', rho0_in, &
-           ' but build uses rho0 =', rho0_eos, '; rebuild with -DROMS_RHO0=<value>'
-      error stop 1
-    endif
+    call set_rho0(rho0_in)
     case_title = trim(title)
     case_output_root = resolve_path(nml_dir, output_root_name)
     call set_cdr_lite_output_root(case_output_root)
@@ -327,40 +321,20 @@ contains
     call init_time_state(nz, ndtfast_in, dt_in, ntimes_in, 2_ip)
   end subroutine read_namelist
 
-  subroutine read_periodic_settings(unit)
-    ! Optional group &periodic_settings (ew_periodic, ns_periodic, default
-    ! .false.), as the CPU (open_boundary_mod.F90). Each file's layout is
-    ! checked against it (set_file_layout).
-    integer, intent(in) :: unit
-    integer :: ios
-    character(len=512) :: msg
-    logical :: ew_periodic, ns_periodic
-    namelist /periodic_settings/ ew_periodic, ns_periodic
-    ew_periodic = .false.; ns_periodic = .false.
-    rewind(unit)
-    read(unit, nml=periodic_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'PERIODIC_SETTINGS')
-    case_periodic_x = ew_periodic
-    case_periodic_y = ns_periodic
-  end subroutine read_periodic_settings
-
   subroutine read_numerics_settings(unit)
     ! Optional group &numerics_settings, as the CPU (UCLA ROMS steps 10a and
-    ! 10b; logical defaults .false., eos 'nonlinear'). upstream_ts_land_curv
+    ! 10b; logical defaults .false.). upstream_ts_land_curv
     ! drops the third-order curvature of the horizontal UP3 tracer flux at
-    ! faces whose stencil touches land. adv_isoneutral, parabolic_splines and
-    ! eos = 'linear' are UCLA ROMS only and stop the run; the GPU has the
-    ! split nonlinear equation of state (UCLA ROMS's eos = 'nonlinear').
+    ! faces whose stencil touches land. adv_isoneutral and parabolic_splines
+    ! are UCLA ROMS only and stop the run.
     ! uv_adv and uv_cor (step 10d; default .true.): the GPU always has
     ! momentum advection and Coriolis, and .false. stops the run.
     integer, intent(in) :: unit
     integer :: ios
     character(len=512) :: msg
     logical :: adv_isoneutral, upstream_ts_land_curv, parabolic_splines, uv_adv, uv_cor
-    character(len=16) :: eos
-    namelist /numerics_settings/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, eos, uv_adv, uv_cor
+    namelist /numerics_settings/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, uv_adv, uv_cor
     adv_isoneutral = .false.; upstream_ts_land_curv = .false.; parabolic_splines = .false.
-    eos = 'nonlinear'
     uv_adv = .true.; uv_cor = .true.
     rewind(unit)
     read(unit, nml=numerics_settings, iostat=ios, iomsg=msg)
@@ -375,17 +349,6 @@ contains
                      ' is UCLA ROMS only; the GPU has thickness-aware C4 / U3'
       error stop 'read_namelist: parabolic_splines'
     endif
-    select case (trim(eos))
-    case ('nonlinear')
-    case ('linear')
-      write(*,'(a)') "ERROR: NUMERICS_SETTINGS eos = 'linear': the linear equation of state is UCLA ROMS only;"// &
-                     " the GPU has the nonlinear one (eos = 'nonlinear', the default)"
-      error stop 'read_namelist: eos'
-    case default
-      write(*,'(a)') "ERROR: NUMERICS_SETTINGS eos = '"//trim(eos)//"': not a known equation of state"// &
-                     " ('nonlinear' or 'linear'; the GPU runs 'nonlinear')"
-      error stop 'read_namelist: eos'
-    end select
     if (.not. (uv_adv .and. uv_cor)) then
       write(*,'(a,2l2)') 'ERROR: NUMERICS_SETTINGS uv_adv, uv_cor =', uv_adv, uv_cor
       write(*,'(a)') '  the GPU always has momentum advection and Coriolis (both .true., the default);'// &
@@ -396,7 +359,7 @@ contains
   end subroutine read_numerics_settings
 
   subroutine read_tile_settings(unit)
-    ! Optional &tile_settings group (absent = 'wet' balance, land weight 0.25).
+    ! Optional &tile_settings group (absent = 'wet' balance, land weight 0.10).
     integer, intent(in) :: unit
     integer :: ios
     character(len=512) :: msg
@@ -429,10 +392,8 @@ contains
     ! tnu2(itrc) for every tracer; apply_sponge then adds the sponge ramp
     ! (CPU set_nudgcof). T and S: diff2(:, :, itrc). Passives: tnu2_tp(itp),
     ! the entry of the CPU tracer each one is (passive.F90 tp layout). The
-    ! generic passives beyond param_settings' nt_passive (the GPU-only
-    ! &passive_tracers n_passive) are not CPU tracers and take salinity's
-    ! tnu2, as does tracer 1 of passive_init = 'mirror_salt', which mirrors
-    ! salinity.
+    ! tracer 1 of passive_init = 'mirror_salt' (GPU only) mirrors salinity
+    ! and takes salinity's tnu2.
     integer(ip) :: itrc, itp, k, m
     do itrc = 1, int(size(diff2, 3), ip)
       diff2(:, :, itrc) = case_tnu2(itrc)
@@ -442,10 +403,10 @@ contains
         k = 2 + case_nt_passive + (itp - cdr0)
       elseif (itp > n_marbl) then              ! generic
         m = itp - n_marbl
-        if (m <= case_nt_passive .and. .not. (passive_mirror .and. m == 1)) then
-          k = 2 + m
-        else
+        if (passive_mirror .and. m == 1) then
           k = isalt
+        else
+          k = 2 + m
         endif
       else                                     ! MARBL
         k = 2 + case_nt_passive + ncdr + itp
@@ -461,7 +422,7 @@ contains
   end subroutine set_tnu2
 
   subroutine apply_sponge()
-    ! CPU set_nudgcof (use_boundary_sponge): a linear ramp, or with
+    ! CPU set_nudgcof (sponge_on): a linear ramp, or with
     ! sponge_profile = 'cosine' a cosine one, over isp = sponge_size+1
     ! points from every open edge (the CPU's
     ! OBC_WEST/EAST/SOUTH/NORTH; here obc_*, set by init_bry).
@@ -695,6 +656,7 @@ contains
   end subroutine tile_mem_model
 
   subroutine read_s_coord(unit, theta_s_in, theta_b_in, hc_in)
+    ! Required group &s_coord; theta_s, theta_b and hc have no default.
     integer, intent(in) :: unit
     real(rp), intent(inout) :: theta_s_in, theta_b_in, hc_in
     integer :: ios
@@ -704,15 +666,18 @@ contains
     theta_s = theta_s_in; theta_b = theta_b_in; hc = hc_in
     rewind(unit)
     read(unit, nml=s_coord, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'S_COORD')
-    if (ios == 0) then
-      theta_s_in = theta_s
-      theta_b_in = theta_b
-      hc_in = hc
-    endif
+    call nml_stop_required(ios, msg, 'S_COORD')
+    call nml_require_real('S_COORD', 'theta_s', theta_s)
+    call nml_require_real('S_COORD', 'theta_b', theta_b)
+    call nml_require_real('S_COORD', 'hc', hc)
+    theta_s_in = theta_s
+    theta_b_in = theta_b
+    hc_in = hc
   end subroutine read_s_coord
 
   subroutine read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo)
+    ! Required group &time_stepping; dt and ntimes have no default, ndtfast
+    ! none with the split free surface (checked once &implicit_fs is read).
     integer, intent(in) :: unit
     real(rp), intent(inout) :: dt_in
     integer(ip), intent(inout) :: ndtfast_in, ntimes_in, ninfo
@@ -724,77 +689,115 @@ contains
     dt = dt_in; ndtfast = ndtfast_in; ntimes = ntimes_in
     rewind(unit)
     read(unit, nml=time_stepping, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      write(*,*) 'TIME_STEPPING missing or invalid: ', trim(iomsg_text(msg))
-      error stop 'read_namelist'
-    endif
+    call nml_stop_required(ios, msg, 'TIME_STEPPING')
+    call nml_require_real('TIME_STEPPING', 'dt', dt)
+    call nml_require_int('TIME_STEPPING', 'ntimes', ntimes)
     dt_in = dt
     ndtfast_in = ndtfast
     ntimes_in = ntimes
   end subroutine read_time_stepping
 
+  subroutine read_eos_settings(unit, rho0_in)
+    ! Required group &eos_settings (UCLA ROMS eos_vars.F90). rho0 has no
+    ! default. The GPU has the split nonlinear equation of state: eos =
+    ! 'linear' stops, and its coefficients (Tcoef, T0, Scoef, S0) are read
+    ! and not used.
+    integer, intent(in) :: unit
+    real(rp), intent(inout) :: rho0_in
+    integer :: ios
+    character(len=512) :: msg
+    real(rp) :: rho0, Tcoef, T0, Scoef, S0
+    character(len=16) :: eos
+    namelist /eos_settings/ eos, rho0, Tcoef, T0, Scoef, S0
+    eos = 'nonlinear'
+    rho0 = nml_unset; Tcoef = nml_unset; T0 = nml_unset; Scoef = nml_unset; S0 = nml_unset
+    rewind(unit)
+    read(unit, nml=eos_settings, iostat=ios, iomsg=msg)
+    call nml_stop_required(ios, msg, 'EOS_SETTINGS')
+    if (rho0 == nml_unset) then
+      write(*,'(a)') 'ERROR: EOS_SETTINGS rho0 is not set (the Boussinesq reference density [kg/m^3]).'// &
+                     ' Add it to the EOS_SETTINGS section.'
+      error stop 'read_namelist: rho0'
+    endif
+    select case (trim(eos))
+    case ('nonlinear')
+    case ('linear')
+      call nml_not_gpu('EOS_SETTINGS', 'eos', "'linear'", &
+           "the linear equation of state is UCLA ROMS only; the GPU has the nonlinear one (eos = 'nonlinear', the default)")
+    case default
+      write(*,'(a)') "ERROR: EOS_SETTINGS eos = '"//trim(eos)//"' is not a choice: use 'nonlinear' or 'linear'"
+      error stop 'read_namelist: eos'
+    end select
+    rho0_in = rho0
+  end subroutine read_eos_settings
+
   subroutine read_optional_scalars(unit, zob_in, rdrg_in, rdrg2_in, visc2_in, &
-                                   akv_bak_in, akt_bak_in, rho0_in)
+                                   akv_bak_in, akt_bak_in)
     integer, intent(in) :: unit
     real(rp), intent(inout) :: zob_in, rdrg_in, rdrg2_in, visc2_in, akv_bak_in
-    real(rp), intent(inout) :: akt_bak_in(2), rho0_in
+    real(rp), intent(inout) :: akt_bak_in(2)
+    ! &bottom_drag_settings is required (rdrg, rdrg2 and zob have no default);
+    ! the groups after it are optional.
     ! akt_bak and tnu2: one value per tracer (see case_tnu2). Only
     ! akt_bak(1:2) (T, S) is kept: entries beyond T and S are ignored, as on
     ! the CPU, where Akt is allocated to isalt and the other tracers mix
     ! with salinity's diffusivity. tnu2 goes to case_tnu2 (set_tnu2).
     integer :: ios
     character(len=512) :: msg
-    real(rp) :: rdrg, rdrg2, zob, visc2, akv_bak, rho0
+    real(rp) :: rdrg, rdrg2, zob, visc2, akv_bak
     real(rp) :: akt_bak(nml_ntrc_max), tnu2(nml_ntrc_max)
-    logical :: linear_drag, ana_vmix
-    logical :: lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    logical :: linear_drag
+    character(len=16) :: vmix_scheme
+    logical :: lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
     namelist /bottom_drag_settings/ rdrg, rdrg2, zob, linear_drag
-    namelist /vertical_mixing_settings/ akv_bak, akt_bak, ana_vmix, &
-                                        lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    namelist /vertical_mixing_settings/ akv_bak, akt_bak, vmix_scheme, &
+                                        lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
     namelist /lateral_visc_settings/ visc2
     namelist /tracer_diff2/ tnu2
-    namelist /rho0_settings/ rho0
     rdrg = rdrg_in; rdrg2 = rdrg2_in; zob = zob_in
     visc2 = visc2_in; akv_bak = akv_bak_in
     akt_bak = 0.0_rp; akt_bak(1:2) = akt_bak_in
-    tnu2 = 0.0_rp; rho0 = rho0_in
-    linear_drag = .false.; ana_vmix = .false.
-    ! The LMD settings of UCLA ROMS after 0.16.0 (there they replace the cpp
-    ! keys LMD_*), with its defaults: the GPU has LMD94 interior mixing with
-    ! KPP surface and bottom boundary layers, the nonlocal flux and Ri mixing
-    ! (lmd.F90), and no convective mixing.
-    lmd_mixing = .true.; lmd_kpp = .true.; lmd_bkpp = .true.
+    tnu2 = 0.0_rp
+    linear_drag = .false.
+    ! The LMD settings of UCLA ROMS (vmix_scheme and lmd_*), with its
+    ! defaults: the GPU has vmix_scheme = 'lmd' with KPP surface and bottom
+    ! boundary layers, the nonlocal flux and Ri mixing (lmd.F90), and no
+    ! convective mixing.
+    vmix_scheme = 'lmd'
+    lmd_kpp = .true.; lmd_bkpp = .true.
     lmd_nonlocal = .true.; lmd_rimix = .true.; lmd_convec = .false.
     rewind(unit); read(unit, nml=bottom_drag_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'BOTTOM_DRAG_SETTINGS')
+    call nml_stop_required(ios, msg, 'BOTTOM_DRAG_SETTINGS')
+    call nml_require_real('BOTTOM_DRAG_SETTINGS', 'rdrg', rdrg)
+    call nml_require_real('BOTTOM_DRAG_SETTINGS', 'rdrg2', rdrg2)
+    call nml_require_real('BOTTOM_DRAG_SETTINGS', 'zob', zob)
     rewind(unit); read(unit, nml=vertical_mixing_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'VERTICAL_MIXING_SETTINGS')
-    if (ana_vmix) then   ! UCLA ROMS: the case's ana_vmix.h
-      write(*,'(a)') 'ERROR: VERTICAL_MIXING_SETTINGS ana_vmix = .true.: analytical vertical mixing (ana_vmix.h)'// &
-                     ' is UCLA ROMS only'
-      error stop 'read_namelist: ana_vmix'
-    endif
-    if (.not. (lmd_mixing .and. lmd_kpp .and. lmd_bkpp .and. lmd_nonlocal .and. lmd_rimix)) then
-      write(*,'(a,5l2)') 'ERROR: VERTICAL_MIXING_SETTINGS lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix =', &
-                         lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix
-      write(*,'(a)') '  the GPU has LMD mixing with all five (the default); turning one off is UCLA ROMS only'
+    select case (trim(vmix_scheme))
+    case ('lmd')
+    case ('background', 'analytical')
+      call nml_not_gpu('VERTICAL_MIXING_SETTINGS', 'vmix_scheme', "'"//trim(vmix_scheme)//"'", &
+           "UCLA ROMS only; the GPU has vmix_scheme = 'lmd' (the default)")
+    case default
+      write(*,'(a)') "ERROR: VERTICAL_MIXING_SETTINGS vmix_scheme = '"//trim(vmix_scheme)// &
+                     "' is not a choice: use 'lmd', 'background' or 'analytical'"
+      error stop 'read_namelist: vmix_scheme'
+    end select
+    if (.not. (lmd_kpp .and. lmd_bkpp .and. lmd_nonlocal .and. lmd_rimix)) then
+      write(*,'(a,4l2)') 'ERROR: VERTICAL_MIXING_SETTINGS lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix =', &
+                         lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix
+      write(*,'(a)') '  the GPU has LMD mixing with all four (the default); turning one off is UCLA ROMS only'
       error stop 'read_namelist: lmd'
     endif
-    if (lmd_convec) then
-      write(*,'(a)') 'ERROR: VERTICAL_MIXING_SETTINGS lmd_convec = .true.: convective mixing is UCLA ROMS only'
-      error stop 'read_namelist: lmd_convec'
-    endif
+    call nml_off('VERTICAL_MIXING_SETTINGS', 'lmd_convec', lmd_convec, 'convective mixing')
     rewind(unit); read(unit, nml=lateral_visc_settings, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'LATERAL_VISC_SETTINGS')
     rewind(unit); read(unit, nml=tracer_diff2, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'TRACER_DIFF2')
-    rewind(unit); read(unit, nml=rho0_settings, iostat=ios, iomsg=msg)
-    call nml_stop(ios, msg, 'RHO0_SETTINGS')
     zob_in = zob; rdrg_in = rdrg; rdrg2_in = rdrg2; visc2_in = visc2
     linear_drag_on = linear_drag
     akv_bak_in = akv_bak; akt_bak_in = akt_bak(1:2)
     case_tnu2 = tnu2
-    rho0_in = rho0
   end subroutine read_optional_scalars
 
   subroutine load_case(nml_path)
@@ -948,7 +951,7 @@ contains
     call init_cdr(case_grdname)       ! CDR releases (passive list and columns final)
     call wall_stamp('cdr init')
     call init_cdr_lite()              ! CDR_LITE surface forcing (binds forcing series)
-    call init_cflx_corr()             ! CFLX_CORR tracers (after init_cdr_lite sizes cdrl_psf)
+    call init_cflx_corr(marbl_on)     ! restore_dic_alk tracers (after init_cdr_lite sizes cdrl_psf)
     call wall_stamp('cdr_lite init')
     call close_frc_cache()
     frc_slot = 0
@@ -1042,15 +1045,7 @@ contains
 
     if (nc_has_var(ncid, 'ocean_time')) then
       nrecs = nc_var_nrecs(ncid, 'ocean_time')
-      if (case_nrrec > 0) then
-        rec = case_nrrec
-        if (rec > nrecs) then
-          write(*,*) 'requested restart record', rec, 'exceeds nrecs', nrecs
-          error stop 'load_case'
-        endif
-      else
-        rec = nrecs
-      endif
+      rec = nrecs
       units = ''
       call nc_get_att_text(ncid, 'ocean_time', 'units', units)
       if (units(1:3) == 'day' .or. units(1:3) == 'Day') tscale = 86400.0_rp
@@ -1382,7 +1377,7 @@ contains
            ', ew_periodic = ', case_periodic_x, ', ns_periodic = ', case_periodic_y, ': ', &
            trim(layout_name(sx, sy))
       if (sx < 0 .or. sy < 0) then
-        write(*,'(4a)') 'the ', what, ' file does not match ew_periodic / ns_periodic in &periodic_settings: ', trim(path)
+        write(*,'(4a)') 'the ', what, ' file does not match ew_periodic / ns_periodic in &boundary_settings: ', trim(path)
         if (sx < 0) call layout_hint('xi_rho', nxr, 'LLm', int(case_llm), 'ew_periodic', case_periodic_x)
         if (sy < 0) call layout_hint('eta_rho', ner, 'MMm', int(case_mmm), 'ns_periodic', case_periodic_y)
         flush(6)
@@ -2031,7 +2026,7 @@ contains
     write(unit,'(a)') '&surf_frc_settings'
     write(unit,'(a)') "    surf_frc_type = 'none'"
     write(unit,'(a)') '/'
-    write(unit,'(a)') '&open_boundary_settings'
+    write(unit,'(a)') '&boundary_settings'
     write(unit,'(a)') '    obc_west = .false., obc_east = .false., obc_south = .false., obc_north = .false.'
     write(unit,'(a)') '/'
     write(unit,'(a)') '&lateral_visc_settings'
@@ -2040,7 +2035,7 @@ contains
     write(unit,'(a)') '&tracer_diff2'
     write(unit,'(a)') '    tnu2 = 0.0, 0.0'
     write(unit,'(a)') '/'
-    write(unit,'(a)') '&rho0_settings'
+    write(unit,'(a)') '&eos_settings'
     write(unit,'(a)') '    rho0 = 1000.0'
     write(unit,'(a)') '/'
     write(unit,'(a)') '&simulation_name_settings'
@@ -2074,16 +2069,5 @@ contains
       out = trim(dir)//'/'//trim(path)
     endif
   end function resolve_path
-
-  subroutine nml_stop(ios, msg, group)
-    ! After an optional group's read: absent (end of file, ios < 0) is fine;
-    ! present but unreadable (ios > 0, e.g. a key the GPU does not know)
-    ! stops, since the rest of the group would silently keep its defaults.
-    integer, intent(in) :: ios
-    character(len=*), intent(in) :: msg, group
-    if (ios <= 0) return
-    write(*,*) group, ': ', trim(iomsg_text(msg))
-    error stop 'read_namelist: unreadable namelist group (see above)'
-  end subroutine nml_stop
 
 end module case_io

@@ -10,11 +10,12 @@ module random_out
   ! storage precision (double with -DPASSIVE_FP64, float otherwise); the
   ! time stays double.
   use kinds
-  use his_io, only: output_fname, refdatestr
+  use his_io, only: output_fname, refdatestr, check_output_divides_rst
   use decomp_mod, only: decomp
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
   use io_server, only: IO_KIND_RND, io_init, io_init8, io_stage8_begin, io_stage8_2d, io_stage8_end
@@ -49,10 +50,7 @@ contains
     character(len=256) :: msg
     rewind(unit)
     read(unit, nml=random_output_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'RANDOM_OUTPUT_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_random_namelist'
-    endif
+    call nml_stop(ios, msg, 'RANDOM_OUTPUT_SETTINGS')
     if (ios < 0) do_random = .false.
   end subroutine read_random_namelist
 
@@ -67,6 +65,7 @@ contains
     integer :: nxy
     on = .false.
     if (.not. do_random) return
+    call check_output_divides_rst(do_random, output_period_random, nrpf_random, 'random')
     if (n_generic <= 0) error stop 'init_random_output: do_random is .true. but there are no passive tracers '// &
          '(nt_passive is 0 in PARAM_SETTINGS)'
     if (nrpf_random < 1) error stop 'init_random_output: nrpf_random must be >= 1'

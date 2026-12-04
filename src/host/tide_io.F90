@@ -15,6 +15,7 @@ module tide_io
   use time_state
   use frc_io, only: case_frcfiles, case_nfrc, frc_file_ncid
   use nc_io
+  use nml_util, only: nml_stop, nml_off
   use arch_mod, only: sync_arch
 #ifdef USE_CUDA
   use cudadevice, only: __dmul_rn
@@ -49,22 +50,16 @@ contains
     character(len=512) :: msg
     integer :: ntides
     logical :: pot_tides, bry_tides, ana_tides
-    namelist /tides_settings/ ntides, pot_tides, bry_tides, ana_tides
     namelist /tidal_frc_settings/ ntides, pot_tides, bry_tides, ana_tides
     ntides = 0
     pot_tides = .false.
     bry_tides = .false.
     ana_tides = .false.
     rewind(unit)
-    read(unit, nml=tides_settings, iostat=ios, iomsg=msg)
-    if (ios < 0) then
-      rewind(unit)
-      read(unit, nml=tidal_frc_settings, iostat=ios, iomsg=msg)
-    endif
-    if (ios > 0) then
-      write(*,*) 'TIDES_SETTINGS / TIDAL_FRC_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_tide_namelist'
-    endif
+    read(unit, nml=tidal_frc_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'TIDAL_FRC_SETTINGS')
+    ! The CPU ignores ana_tides unless tides are on (tides.F90 init_tides).
+    call nml_off('TIDAL_FRC_SETTINGS', 'ana_tides', ana_tides .and. (pot_tides .or. bry_tides), 'analytical tides')
     call apply_tide_flags(ntides, pot_tides, bry_tides, ana_tides)
   end subroutine read_tide_namelist
 

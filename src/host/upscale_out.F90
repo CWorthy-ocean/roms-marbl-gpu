@@ -16,18 +16,19 @@ module upscale_out
   !    thickness of the boundary cells (corners included), as the CPU's
   !    calc_average: avg*(1 - 1/n) + x/n;
   !  - records as the CPU's wrt_upscale: each averages one window of
-  !    output_period_uscl, labelled by avg_begin_time and avg_end_time
+  !    output_period_upscale, labelled by avg_begin_time and avg_end_time
   !    (ocean_time is the end); windows are contiguous from the run start, and
-  !    the last one, if partial, is written at the end of the run. nrpf_uscl
+  !    the last one, if partial, is written at the end of the run. nrpf_upscale
   !    per file. Files <root>_uscl.<date of the start of the first window>.nc
   !    (his_io output_fname; double), written by compute rank 0 from a sum
   !    over the ranks of the boundary lines.
   use kinds
-  use his_io, only: output_fname, refdatestr
+  use his_io, only: output_fname, refdatestr, check_output_divides_rst
   use decomp_mod
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
   use formulas, only: coef_up3
@@ -42,10 +43,10 @@ module upscale_out
   private
   public :: read_upscale_namelist, set_upscale_root, init_upscale_output, wrt_upscale, wrt_upscale_final
 
-  integer  :: nrpf_uscl = 48
-  real(rp) :: output_period_uscl = 100.0_rp
+  integer  :: nrpf_upscale = 48
+  real(rp) :: output_period_upscale = 100.0_rp
   logical  :: do_upscale = .false.
-  namelist /upscale_settings/ nrpf_uscl, output_period_uscl, do_upscale
+  namelist /upscale_settings/ nrpf_upscale, output_period_upscale, do_upscale
 
   logical :: on = .false.
   character(len=512) :: root = './output', fname = ''
@@ -75,10 +76,7 @@ contains
     character(len=256) :: msg
     rewind(unit)
     read(unit, nml=upscale_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'UPSCALE_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_upscale_namelist'
-    endif
+    call nml_stop(ios, msg, 'UPSCALE_SETTINGS')
     if (ios < 0) do_upscale = .false.
   end subroutine read_upscale_namelist
 
@@ -105,9 +103,10 @@ contains
     integer :: is, ie, js, je, nz, m, s
     on = .false.
     if (.not. do_upscale) return
+    call check_output_divides_rst(do_upscale, output_period_upscale, nrpf_upscale, 'upscale')
     if (.not. marbl_on .and. ncdr == 0) error stop 'init_upscale_output: do_upscale needs MARBL tracers '// &
          '(use_marbl) or CDR_LITE tracers (nt_cdr_oae or nt_cdr_dor > 0)'
-    if (nrpf_uscl < 1) error stop 'init_upscale_output: nrpf_uscl must be >= 1'
+    if (nrpf_upscale < 1) error stop 'init_upscale_output: nrpf_upscale must be >= 1'
     nm = merge(2, 0, marbl_on)
     nsel = 2 * nm + int(ncdr)
     nv = nm + int(ncdr) + 1
@@ -134,10 +133,10 @@ contains
     ncbuf = 2 * sum(nline, mask=side_on)
     allocate(hbuf(max(nbuf, ncbuf)), gbuf(max(nbuf, ncbuf)))
     ! the first window opens a file
-    record = nrpf_uscl; nfile = 0; navg = 0; otime = 0.0_rp
+    record = nrpf_upscale; nfile = 0; navg = 0; otime = 0.0_rp
     on = .true.
-    if (comm_rank() == 0) write(*,'(a,es12.4,a,i0,a,4l2)') 'upscale output: period ', output_period_uscl, &
-         ' s, ', nrpf_uscl, ' records per file, sides N S E W', side_on
+    if (comm_rank() == 0) write(*,'(a,es12.4,a,i0,a,4l2)') 'upscale output: period ', output_period_upscale, &
+         ' s, ', nrpf_upscale, ' records per file, sides N S E W', side_on
   end subroutine init_upscale_output
 
   subroutine zero_all()
@@ -440,7 +439,7 @@ contains
 
   subroutine wrt_upscale()
     ! After step3d_t: add this step's boundary fluxes to the current window,
-    ! and write the window once it spans output_period_uscl (the CPU's
+    ! and write the window once it spans output_period_upscale (the CPU's
     ! wrt_upscale).
     real(rp) :: tstart
     if (.not. on) return
@@ -448,7 +447,7 @@ contains
     if (navg == 0) then
       avg_begin_time = tstart
       ! a file is opened at the start of its first window and named after it
-      if (record == nrpf_uscl) then
+      if (record == nrpf_upscale) then
         nfile = nfile + 1
         record = 0
         call output_fname(root, 'uscl', tstart, fname)
@@ -458,7 +457,7 @@ contains
     call capture()
     call average()
     otime = otime + dt
-    if (otime >= output_period_uscl) call end_window(tstart + dt)
+    if (otime >= output_period_upscale) call end_window(tstart + dt)
   end subroutine wrt_upscale
 
   subroutine wrt_upscale_final()

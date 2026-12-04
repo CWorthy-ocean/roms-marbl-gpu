@@ -41,7 +41,7 @@ module extract_out
   ! rotation and remap on the host of the tile; compute rank 0 writes the
   ! sum over the ranks of the boundary lines.
   use kinds
-  use his_io, only: output_fname, refdatestr
+  use his_io, only: output_fname, refdatestr, check_output_divides_rst
   use decomp_mod
   use gpu_state
   use time_state
@@ -49,6 +49,7 @@ module extract_out
   use netcdf
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
+  use nml_util, only: nml_stop, nml_not_gpu
   use nc_io, only: nc_create, nc_def_dim, nc_def_var, nc_put_att_text, nc_enddef, nc_close, nc_open_write, &
                    nc_put_1d_rec
   use comm_mod, only: comm_rank, comm_reduce_sum, comm_allreduce_max
@@ -131,14 +132,45 @@ contains
 
   subroutine read_extract_namelist(unit)
     integer, intent(in) :: unit
+    call read_extract_group(unit, extract_file, extract_root_name, N_chd, theta_s_chd, theta_b_chd, hc_chd)
+  end subroutine read_extract_namelist
+
+  subroutine read_extract_group(unit, file1, root1, nlev1, ts1, tb1, hc1)
+    ! &extract_data_settings with the CPU's per-child arrays (up to max_chd);
+    ! child 1 goes to the arguments. The GPU extracts for one child: a second
+    ! child stops.
+    integer, intent(in) :: unit
+    character(len=*), intent(inout) :: file1, root1
+    integer, intent(inout) :: nlev1
+    real(rp), intent(inout) :: ts1, tb1, hc1
+    integer, parameter :: max_chd = 8
     integer :: ios
+    character(len=512) :: msg
+    real(rp), parameter :: unset_chd = -huge(1.0_rp)
+    character(len=256) :: extract_file(max_chd), extract_root_name(max_chd)
+    integer :: N_chd(max_chd)
+    real(rp) :: theta_s_chd(max_chd), theta_b_chd(max_chd), hc_chd(max_chd)
     namelist /extract_data_settings/ output_period_extract, extract_file, nrpf_extract, N_chd, theta_s_chd, &
          theta_b_chd, hc_chd, do_extract, extract_root_name
+    extract_file = ' '; extract_root_name = ' '; N_chd = 0
+    theta_s_chd = unset_chd; theta_b_chd = unset_chd; hc_chd = unset_chd
     rewind(unit)
-    read(unit, nml=extract_data_settings, iostat=ios)
-    if (ios > 0) error stop 'read_extract_namelist: extract_data_settings'
+    read(unit, nml=extract_data_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'EXTRACT_DATA_SETTINGS')
     if (ios < 0) do_extract = .false.
-  end subroutine read_extract_namelist
+    if (ios /= 0) return
+    if (any(extract_file(2:) /= ' ') .or. any(extract_root_name(2:) /= ' ') .or. any(N_chd(2:) /= 0) .or. &
+        any(theta_s_chd(2:) /= unset_chd) .or. any(theta_b_chd(2:) /= unset_chd) .or. &
+        any(hc_chd(2:) /= unset_chd)) &
+      call nml_not_gpu('EXTRACT_DATA_SETTINGS', 'extract_file(2)', '...', &
+           'several child domains are not available on the GPU model: set the entries of child 1 only')
+    if (extract_file(1) /= ' ') file1 = extract_file(1)
+    root1 = extract_root_name(1)
+    nlev1 = N_chd(1)
+    if (theta_s_chd(1) /= unset_chd) ts1 = theta_s_chd(1)
+    if (theta_b_chd(1) /= unset_chd) tb1 = theta_b_chd(1)
+    if (hc_chd(1) /= unset_chd) hc1 = hc_chd(1)
+  end subroutine read_extract_group
 
   logical function findstr(string, pattern)
     ! the CPU's findstr: pattern (untrimmed) is a substring of trim(string)
@@ -171,6 +203,7 @@ contains
     real(rp), allocatable :: ob(:,:)
     on = do_extract
     if (.not. on) return
+    call check_output_divides_rst(do_extract, output_period_extract, nrpf_extract, 'extract')
     if (output_period_extract <= 0.0_rp) error stop 'init_extract: output_period_extract must be > 0'
     if (nrpf_extract < 1) error stop 'init_extract: nrpf_extract must be >= 1'
     if (N_chd < 1) error stop 'init_extract: N_chd must be >= 1'

@@ -16,7 +16,9 @@ module marbl_gpu
   use arch_mod, only: work_stream
 #endif
   use nc_io
-  use frc_io, only: init_bgc_forcing, set_bgc_forces, uwnd, vwnd, bgc_frc_on
+  use nml_util, only: nml_stop
+  use frc_io, only: init_bgc_forcing, set_bgc_forces, uwnd, vwnd, bgc_frc_on, &
+                    use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
   use run_timers, only: rt_dev_begin, rt_dev_end
   use passive_mod, only: ntp, n_marbl, tp, set_passive_marbl, passive_marbl, passive_name, &
        passive_hold, hold_itr, hold_value
@@ -35,7 +37,7 @@ module marbl_gpu
   character(len=512), public :: marbl_config_file = 'marbl_in'
   real(rp), public :: marbl_timestep = 3600.0_rp
   integer(ip), public :: marbl_timestep_ratio = 1
-  ! ppm, with use_xco2air_forcing = .false.: &bgc_settings xco2air_default
+  ! ppm, with use_xco2air_forcing = .false.: xco2air_default
   ! (set by bgc_out, which reads the group)
   real(rp), public :: xco2_default = 284.7_rp
   ! Constant iron (CPU marbl_driver): with use_constant_Fe, MARBL's Fe is held
@@ -93,9 +95,12 @@ contains
     logical :: exists
     character(len=32) :: marbl_tracers_to_write(64)
     character(len=400) :: marbl_diagnostics_to_write(64)
-    logical :: use_marbl
+    character(len=512) :: msg
+    logical :: use_marbl, interp_bgc_frc
+    real(rp) :: xco2air_default
     namelist /marbl_biogeochemistry_settings/ use_marbl, marbl_config_file, marbl_timestep, &
-         marbl_tracers_to_write, marbl_diagnostics_to_write, use_constant_Fe, constant_Fe_value
+         marbl_tracers_to_write, marbl_diagnostics_to_write, use_constant_Fe, constant_Fe_value, &
+         interp_bgc_frc, use_xco2air_forcing, xco2air_default, use_nox_forcing, use_nhy_forcing
     use_marbl = .false.
     marbl_config_file = 'marbl_in'
     marbl_timestep = 3600.0_rp
@@ -103,9 +108,15 @@ contains
     marbl_diagnostics_to_write = ''
     use_constant_Fe = .false.
     constant_Fe_value = 3.0e-3_rp
+    interp_bgc_frc = .false.            ! read and ignored: it only selects UCLA ROMS's forcing grid
+    use_xco2air_forcing = .true.; use_nox_forcing = .true.; use_nhy_forcing = .true.
+    xco2air_default = 284.7_rp          ! ppm
     rewind(unit)
-    read(unit, nml=marbl_biogeochemistry_settings, iostat=ios)
-    if (ios > 0) error stop 'marbl_biogeochemistry_settings: read error'
+    read(unit, nml=marbl_biogeochemistry_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'MARBL_BIOGEOCHEMISTRY_SETTINGS')
+    ! MARBL's atmospheric xCO2, for both carbonate systems, with
+    ! use_xco2air_forcing = .false.
+    xco2_default = xco2air_default
     marbl_on = use_marbl
     marbl_nt_bgc = nt_bgc
     if (.not. marbl_on) then
@@ -165,6 +176,12 @@ contains
     call alloc_marbl_interior(decomp%nz, ntp, .false.)
     marbl_timestep_ratio = max(1_ip, int(marbl_timestep / dt, ip))
     marbl_timestep = dt * real(marbl_timestep_ratio, rp)
+    ! The CPU's limit (marbl_driver.F90, marbldrv_configure_tracers), on the rounded value.
+    if (marbl_timestep > 10800.0_rp) then
+      write(*,'(a,es24.16,a)') 'ERROR [marbl_driver/marbldrv_configure_tracers]: MARBL timestep is ', marbl_timestep, &
+           ', but the maximum allowable value is 10800.0.'
+      error stop 'marbl_gpu_setup_tracers: MARBL timestep above 10800 s (see above)'
+    endif
     sf_xco2 = xco2_default
     sf_xco2_alt = xco2_default
     write(*,'(a,i0,a,f8.1,a)') 'MARBL timestep ratio ', marbl_timestep_ratio, '  (', marbl_timestep, ' s)'

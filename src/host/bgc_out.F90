@@ -21,25 +21,25 @@ module bgc_out
   ! the run. They change only on MARBL steps, so they are added to the
   ! averaging sums right after each, weighted by the steps since the
   ! previous addition (the CPU's accumulate_dia_bgc);
-  ! output_period_bgc_avg_dia must be a multiple of the MARBL timestep.
+  ! output_period_bgc_dia_avg must be a multiple of the MARBL timestep.
   use kinds
-  use his_io, only: output_fname, refdatestr, def_avg_times
+  use his_io, only: output_fname, refdatestr, def_avg_times, check_dt_factor, check_output_divides_rst
   use decomp_mod
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop
   use implicit_fs_gpu, only: fs_global_atts
   use sponge_io, only: sponge_global_atts
   use io_server, only: IO_KIND_BGC, IO_KIND_BGCAVG, IO_KIND_BGCDIA, IO_KIND_BGCDIAAVG, io_init, io_init8, &
                        io_stage8_begin, io_stage8_2d, io_stage8_3d, io_stage8_3d_pt, io_stage8_end
   use comm_mod, only: comm_rank, compute_barrier
   use passive_mod, only: ntp, n_marbl, tp, passive_name
-  use marbl_gpu, only: marbl_on, marbl_timestep_ratio, marbl_need_zsat, xco2_default, marbl_dia_list, &
+  use marbl_gpu, only: marbl_on, marbl_timestep_ratio, marbl_need_zsat, marbl_dia_list, &
                        NDIA2, NDIA3, dia2_name, dia3_name, dia2_slot, DIA2_ZSATC, DIA2_ZSATA
   use marbl_host, only: marbl_tracer_units, marbl_tracer_lnames, marbl_diag_info
   use marbl_sflux_mod, only: sf_diag
   use marbl_interior_mod, only: it_co3, it_co3a, it_co3sat, it_co3sata, it_zsatc, it_zsata
-  use frc_io, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
   use avg_out, only: select_tracers
 #ifdef USE_CUDA
   use arch_mod, only: work_stream
@@ -51,8 +51,8 @@ module bgc_out
   ! &bgc_settings: the CPU's keys and defaults
   logical  :: wrt_bgc_his = .false., wrt_bgc_avg = .false., wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.
   real(rp) :: output_period_bgc_his = 0.0_rp, output_period_bgc_avg = 0.0_rp
-  real(rp) :: output_period_bgc_his_dia = 0.0_rp, output_period_bgc_avg_dia = 0.0_rp
-  integer  :: nrpf_bgc_his = 0, nrpf_bgc_avg = 0, nrpf_bgc_his_dia = 0, nrpf_bgc_avg_dia = 0
+  real(rp) :: output_period_bgc_dia_his = 0.0_rp, output_period_bgc_dia_avg = 0.0_rp
+  integer  :: nrpf_bgc_his = 0, nrpf_bgc_avg = 0, nrpf_bgc_dia_his = 0, nrpf_bgc_dia_avg = 0
 
   type stream_t
     logical :: on = .false., avg = .false., dia = .false.
@@ -83,25 +83,17 @@ module bgc_out
 contains
 
   subroutine read_bgc_namelist(unit)
+    ! &bgc_settings: the BGC output streams (the MARBL forcing keys are in
+    ! &marbl_biogeochemistry_settings, marbl_step).
     integer, intent(in) :: unit
     integer :: ios
-    logical :: interp_bgc_frc
-    real(rp) :: xco2air_default
     character(len=512) :: msg
-    namelist /bgc_settings/ wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg, interp_bgc_frc, &
+    namelist /bgc_settings/ wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg, &
          output_period_bgc_his, nrpf_bgc_his, output_period_bgc_avg, nrpf_bgc_avg, &
-         output_period_bgc_his_dia, nrpf_bgc_his_dia, output_period_bgc_avg_dia, nrpf_bgc_avg_dia, &
-         use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default
-    xco2air_default = 284.7_rp     ! ppm, the CPU's default
+         output_period_bgc_dia_his, nrpf_bgc_dia_his, output_period_bgc_dia_avg, nrpf_bgc_dia_avg
     rewind(unit)
     read(unit, nml=bgc_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'BGC_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_bgc_namelist'
-    endif
-    ! MARBL's atmospheric xCO2, for both carbonate systems, with
-    ! use_xco2air_forcing = .false. (marbl_gpu)
-    xco2_default = xco2air_default
+    call nml_stop(ios, msg, 'BGC_SETTINGS')
   end subroutine read_bgc_namelist
 
   subroutine set_bgc_root(out_root)
@@ -121,10 +113,7 @@ contains
       write(*,'(7a)') 'BGC_SETTINGS: ', switch, ' = .true. needs ', period_name, ' and ', nrpf_name, ' above 0'
       error stop 'init_bgc_output: output stream without a period or records per file'
     endif
-    if (abs(period / dt - anint(period / dt)) > 1.0e-9_rp) then
-      write(*,'(2a)') 'BGC_SETTINGS: dt is not a factor of ', period_name
-      error stop 'init_bgc_output: output period'
-    endif
+    call check_dt_factor(on, period, period_name)
   end subroutine check_stream
 
   subroutine init_bgc_output()
@@ -138,25 +127,29 @@ contains
                       nrpf_bgc_his, 'nrpf_bgc_his')
     call check_stream(wrt_bgc_avg, 'wrt_bgc_avg', output_period_bgc_avg, 'output_period_bgc_avg', &
                       nrpf_bgc_avg, 'nrpf_bgc_avg')
-    call check_stream(wrt_bgc_dia_his, 'wrt_bgc_dia_his', output_period_bgc_his_dia, 'output_period_bgc_his_dia', &
-                      nrpf_bgc_his_dia, 'nrpf_bgc_his_dia')
-    call check_stream(wrt_bgc_dia_avg, 'wrt_bgc_dia_avg', output_period_bgc_avg_dia, 'output_period_bgc_avg_dia', &
-                      nrpf_bgc_avg_dia, 'nrpf_bgc_avg_dia')
+    call check_stream(wrt_bgc_dia_his, 'wrt_bgc_dia_his', output_period_bgc_dia_his, 'output_period_bgc_dia_his', &
+                      nrpf_bgc_dia_his, 'nrpf_bgc_dia_his')
+    call check_stream(wrt_bgc_dia_avg, 'wrt_bgc_dia_avg', output_period_bgc_dia_avg, 'output_period_bgc_dia_avg', &
+                      nrpf_bgc_dia_avg, 'nrpf_bgc_dia_avg')
+    call check_output_divides_rst(wrt_bgc_his, output_period_bgc_his, nrpf_bgc_his, 'bgc_his')
+    call check_output_divides_rst(wrt_bgc_avg, output_period_bgc_avg, nrpf_bgc_avg, 'bgc_avg')
+    call check_output_divides_rst(wrt_bgc_dia_his, output_period_bgc_dia_his, nrpf_bgc_dia_his, 'bgc_his_dia')
+    call check_output_divides_rst(wrt_bgc_dia_avg, output_period_bgc_dia_avg, nrpf_bgc_dia_avg, 'bgc_avg_dia')
     if (wrt_bgc_dia_avg) then
       ! the CPU's check_avg_ends_on_marbl_step
-      r = output_period_bgc_avg_dia / (dt * real(marbl_timestep_ratio, rp))
+      r = output_period_bgc_dia_avg / (dt * real(marbl_timestep_ratio, rp))
       if (abs(r - anint(r)) > 1.0e-9_rp) then
-        write(*,'(a,es14.6,a,es14.6)') 'BGC_SETTINGS: output_period_bgc_avg_dia = ', output_period_bgc_avg_dia, &
+        write(*,'(a,es14.6,a,es14.6)') 'BGC_SETTINGS: output_period_bgc_dia_avg = ', output_period_bgc_dia_avg, &
              ' is not a whole multiple of the MARBL timestep used, ', dt * real(marbl_timestep_ratio, rp)
-        error stop 'init_bgc_output: output_period_bgc_avg_dia'
+        error stop 'init_bgc_output: output_period_bgc_dia_avg'
       endif
     endif
     call set_stream(his, wrt_bgc_his, 'bgc', IO_KIND_BGC, .false., .false., output_period_bgc_his, nrpf_bgc_his)
     call set_stream(avg, wrt_bgc_avg, 'bgc_avg', IO_KIND_BGCAVG, .true., .false., output_period_bgc_avg, nrpf_bgc_avg)
     call set_stream(dhis, wrt_bgc_dia_his, 'bgc_dia', IO_KIND_BGCDIA, .false., .true., &
-                    output_period_bgc_his_dia, nrpf_bgc_his_dia)
+                    output_period_bgc_dia_his, nrpf_bgc_dia_his)
     call set_stream(davg, wrt_bgc_dia_avg, 'bgc_dia_avg', IO_KIND_BGCDIAAVG, .true., .true., &
-                    output_period_bgc_avg_dia, nrpf_bgc_avg_dia)
+                    output_period_bgc_dia_avg, nrpf_bgc_dia_avg)
     if (.not. (his%on .or. avg%on .or. dhis%on .or. davg%on)) return
 
     ir0 = merge(0, 1, decomp%edge_w); ir1 = merge(decomp%nx + 1, decomp%nx, decomp%edge_e)

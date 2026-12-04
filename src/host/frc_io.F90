@@ -9,6 +9,7 @@ module frc_io
   use gpu_state
   use time_state
   use nc_io
+  use nml_util, only: nml_stop
   use bulk_coare, only: calc_bulk_coare, calc_cflx_corr
   use passive_mod, only: ntp, tp, n_marbl, passive_name
   use cdr_lite_mod, only: cdrl_psf_full, cdrl_psf, psf_cflx
@@ -94,9 +95,9 @@ module frc_io
 
   type(series2d), target :: s_sustr, s_svstr, s_shflx, s_swflx, s_swrad
   type(series2d), target :: s_uwnd, s_vwnd, s_tair, s_qair, s_prate, s_lwrad, s_bswrad
-  type(series2d), target :: s_sss              ! SFLX_CORR: sea-surface salinity restoring data
-  type(series2d), target :: s_sst              ! QCORRECTION: sea-surface temperature restoring data
-  type(series2d), target :: s_sdic, s_salk     ! CFLX_CORR: sea-surface DIC and ALK restoring data
+  type(series2d), target :: s_sss              ! restore_sss: sea-surface salinity restoring data
+  type(series2d), target :: s_sst              ! restore_sst: sea-surface temperature restoring data
+  type(series2d), target :: s_sdic, s_salk     ! restore_dic_alk: sea-surface DIC and ALK restoring data
   ! MARBL surface forcing (dust/iron/nox/nhy climatologies, atmospheric xCO2)
   type(series2d), target :: s_dust, s_iron, s_nox, s_nhy, s_xco2, s_xco2a
   ! CDR_LITE surface forcing: carbonate sensitivities and the DIC tracers'
@@ -135,28 +136,28 @@ module frc_io
   logical, public :: bgc_frc_on = .false.
   real(rp), WORK_ATTR allocatable :: uwnd(:,:), vwnd(:,:), qair(:,:), prate(:,:), lwrad_in(:,:)
   real(rp), WORK_ATTR allocatable :: sss(:,:), sst(:,:), sdic(:,:), salk(:,:)
-  ! Surface restoring, bulk forcing only (UCLA ROMS bulk_frc.F90; the
-  ! &surf_frc_settings switches of both models, see NAMELIST_COMPAT):
-  ! SFLX_CORR (sflx_corr): stflx(isalt) = -dSSSdt (S_surface - sss),
-  !   &sss_correction dsssdt [cm/day];
-  ! QCORRECTION (qcorrection): stflx(itemp) -= dSSTdt (T_surface - sst),
-  !   before the SEA_ICE_NOFLUX cap, &sst_correction dsstdt [cm/day];
-  ! CFLX_CORR (cflx_corr, MARBL): the surface fluxes of DIC and DIC_ALT_CO2
+  ! Surface restoring, bulk forcing only (UCLA ROMS bulk_frc.F90;
+  ! &surface_restoring_settings):
+  ! restore_sss: stflx(isalt) = -dSSSdt (S_surface - sss), dsssdt [cm/day];
+  ! restore_sst: stflx(itemp) -= dSSTdt (T_surface - sst),
+  !   before the SEA_ICE_NOFLUX cap, dsstdt [cm/day];
+  ! restore_dic_alk (MARBL): the surface fluxes of DIC and DIC_ALT_CO2
   !   are -dCdt (DIC_ALT_CO2_surface - sDIC), those of ALK and ALK_ALT_CO2
   !   -dCdt (ALK_ALT_CO2_surface - sALK) (the CPU's expressions: both
   !   tracers of a pair restore with the _ALT_CO2 tracer's value), applied
   !   by the passive corrector from the first step on (CPU b49a3e63,
-  !   claude-docs#116), &dic_alk_correction dcdt [cm/day].
-  logical,  public :: sflx_corr = .false., qcorrection = .false., cflx_corr = .false.
+  !   claude-docs#116), dcdt [cm/day].
+  logical,  public :: restore_sss = .false., restore_sst = .false., restore_dic_alk = .false.
   ! &surf_frc_settings check_bulk_frc_units: the units attributes of qair and
   ! rain are checked once, at the first bulk forcing step (bulk_units_check)
   logical :: check_bulk_frc_units = .false.
   ! &surf_frc_settings surf_frc_type, as UCLA ROMS: 'bulk' (the default), 'flux' or 'none' (no
   ! surface fluxes). It alone decides; the variables it needs must be in the forcing files.
   character(len=8) :: surf_frc_type = 'bulk'
-  real(rp), public :: dsssdt = 7.777_rp, dsstdt = 7.777_rp, dcdt = 7.777_rp
+  real(rp), parameter :: rate_unset = -9.99e30_rp       ! a restoring rate left out of the namelist
+  real(rp), public :: dsssdt = rate_unset, dsstdt = rate_unset, dcdt = rate_unset
   real(rp)         :: dsssdt_ms = 0.0_rp, dsstdt_ms = 0.0_rp, dcdt_ms = 0.0_rp   ! piston velocities, m/s
-  integer(ip)      :: ic_dic = 0, ic_dica = 0, ic_alk = 0, ic_alka = 0          ! CFLX_CORR passive indices
+  integer(ip)      :: ic_dic = 0, ic_dica = 0, ic_alk = 0, ic_alka = 0          ! restore_dic_alk passive indices
 
   public :: read_forcing_namelist
   public :: init_forcing
@@ -174,92 +175,89 @@ module frc_io
 
 contains
 
-  subroutine read_forcing_namelist(unit, nml_dir)
+  subroutine read_forcing_namelist(unit, nml_dir, periodic_x, periodic_y)
     integer,          intent(in) :: unit
     character(len=*), intent(in) :: nml_dir
+    logical,          intent(in) :: periodic_x, periodic_y
     integer :: ios, i
     character(len=512) :: msg
-    character(len=512) :: frcfiles(max_frc), frcfile(max_frc)
+    character(len=512) :: frcfiles(max_frc)
     logical :: interp_bulk_frc
-    namelist /forcing_files/ frcfiles, frcfile
-    namelist /surf_frc_settings/ surf_frc_type, interp_flux_frc, interp_bulk_frc, check_bulk_frc_units, &
-                                 sflx_corr, qcorrection, cflx_corr
-    namelist /sss_correction/ dsssdt
-    namelist /sst_correction/ dsstdt
-    namelist /dic_alk_correction/ dcdt
+    namelist /forcing_files/ frcfiles
+    namelist /surf_frc_settings/ surf_frc_type, interp_flux_frc, interp_bulk_frc, check_bulk_frc_units
+    namelist /surface_restoring_settings/ restore_sss, dsssdt, restore_sst, dsstdt, restore_dic_alk, dcdt
     real(rp) :: gamma2
     namelist /gamma2_settings/ gamma2
 
-    frcfiles = ''; frcfile = ''
+    frcfiles = ''
     surf_frc_type = 'bulk'
     interp_bulk_frc = .false.; check_bulk_frc_units = .false.
     interp_flux_frc = .false.
     rewind(unit)
     read(unit, nml=forcing_files, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'FORCING_FILES: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
+    call nml_stop(ios, msg, 'FORCING_FILES')
     rewind(unit)
     read(unit, nml=surf_frc_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'SURF_FRC_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
+    call nml_stop(ios, msg, 'SURF_FRC_SETTINGS')
+    ! Optional group: without it there is no surface forcing; a group that is present and leaves
+    ! the key out keeps 'bulk' (UCLA ROMS bulk_frc.F90 read_nml_surf_frc).
+    if (ios < 0) surf_frc_type = 'none'
     if (surf_frc_type /= 'bulk' .and. surf_frc_type /= 'flux' .and. surf_frc_type /= 'none') then
       write(*,'(3a)') "SURF_FRC_SETTINGS: surf_frc_type = '", trim(surf_frc_type), "' is not a choice: use 'bulk', 'flux' or 'none'"
       error stop 'read_forcing_namelist'
     endif
-    if ((sflx_corr .or. qcorrection .or. cflx_corr) .and. surf_frc_type /= 'bulk') &
-      error stop "SURF_FRC_SETTINGS: sflx_corr, qcorrection and cflx_corr need surf_frc_type = 'bulk'"
+    ! Optional group (absent: no restoring term is on), read whenever present; a rate is
+    ! required, and converted, only when its switch is on (UCLA ROMS surf_flux.F90).
+    restore_sss = .false.; restore_sst = .false.; restore_dic_alk = .false.
+    dsssdt = rate_unset; dsstdt = rate_unset; dcdt = rate_unset
     rewind(unit)
-    read(unit, nml=sss_correction, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'SSS_CORRECTION: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
-    if (ios < 0 .and. sflx_corr) error stop 'sflx_corr = .true. needs the namelist group SSS_CORRECTION (dSSSdt)'
-    rewind(unit)
-    read(unit, nml=sst_correction, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'SST_CORRECTION: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
-    if (ios < 0 .and. qcorrection) error stop 'qcorrection = .true. needs the namelist group SST_CORRECTION (dSSTdt)'
-    rewind(unit)
-    read(unit, nml=dic_alk_correction, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'DIC_ALK_CORRECTION: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
-    if (ios < 0 .and. cflx_corr) error stop 'cflx_corr = .true. needs the namelist group DIC_ALK_CORRECTION (dCdt)'
+    read(unit, nml=surface_restoring_settings, iostat=ios, iomsg=msg)
+    call nml_stop(ios, msg, 'SURFACE_RESTORING_SETTINGS')
+    call check_restoring('restore_sss', restore_sss, 'dSSSdt', dsssdt)
+    call check_restoring('restore_sst', restore_sst, 'dSSTdt', dsstdt)
+    call check_restoring('restore_dic_alk', restore_dic_alk, 'dCdt', dcdt)
     ! In single precision, as the CPU (surf_flux.F90: default-real dSSSdt, read from the
     ! namelist, then dSSSdt / (100.*86400.)): about -3.6e-8 relative to the double value.
     ! The same for dSSTdt and dCdt.
-    dsssdt_ms = real(real(dsssdt, 4) / (100.0_4 * 86400.0_4), rp)
-    dsstdt_ms = real(real(dsstdt, 4) / (100.0_4 * 86400.0_4), rp)
-    dcdt_ms = real(real(dcdt, 4) / (100.0_4 * 86400.0_4), rp)
+    if (restore_sss) dsssdt_ms = real(real(dsssdt, 4) / (100.0_4 * 86400.0_4), rp)
+    if (restore_sst) dsstdt_ms = real(real(dsstdt, 4) / (100.0_4 * 86400.0_4), rp)
+    if (restore_dic_alk) dcdt_ms = real(real(dcdt, 4) / (100.0_4 * 86400.0_4), rp)
     ! Closed walls: the GPU has free slip only (obc.F90 gamma2 = 1, as the CPU default).
     gamma2 = 1.0_rp
     rewind(unit)
     read(unit, nml=gamma2_settings, iostat=ios, iomsg=msg)
-    if (ios > 0) then
-      write(*,*) 'GAMMA2_SETTINGS: ', trim(iomsg_text(msg))
-      error stop 'read_forcing_namelist'
-    endif
-    if (gamma2 /= 1.0_rp) error stop 'gamma2_settings: only gamma2 = 1 (free slip) is supported'
+    call nml_stop(ios, msg, 'GAMMA2_SETTINGS')
+    ! The CPU uses gamma2 only at closed walls, so it is ignored on a doubly periodic grid.
+    if (gamma2 /= 1.0_rp .and. .not. (periodic_x .and. periodic_y)) &
+      error stop 'gamma2_settings: only gamma2 = 1 (free slip) is supported'
 
     case_nfrc = 0
     do i = 1, max_frc
       if (len_trim(frcfiles(i)) > 0) then
         case_nfrc = case_nfrc + 1
         case_frcfiles(case_nfrc) = resolve_one(nml_dir, frcfiles(i))
-      elseif (len_trim(frcfile(i)) > 0) then
-        case_nfrc = case_nfrc + 1
-        case_frcfiles(case_nfrc) = resolve_one(nml_dir, frcfile(i))
       endif
     enddo
   end subroutine read_forcing_namelist
+
+  subroutine check_restoring(switch, on, rate_name, rate)
+    ! A restoring term needs its rate (cm/day), and only bulk forcing computes it (UCLA ROMS
+    ! surf_flux.F90, check_restoring_rate and check_restoring_switches).
+    character(len=*), intent(in) :: switch, rate_name
+    logical, intent(in) :: on
+    real(rp), intent(in) :: rate
+    if (.not. on) return
+    if (rate == rate_unset) then
+      write(*,'(6a)') 'ERROR: SURFACE_RESTORING_SETTINGS ', switch, ' = .true. needs ', rate_name, &
+                      ', the restoring rate in cm/day, which is not set'
+      error stop 'read_forcing_namelist: restoring rate'
+    endif
+    if (surf_frc_type /= 'bulk') then
+      write(*,'(5a)') 'ERROR: SURFACE_RESTORING_SETTINGS ', switch, " = .true. needs surf_frc_type = 'bulk'. Set ", &
+                      switch, ' = .false., or change surf_frc_type or the build.'
+      error stop 'read_forcing_namelist: restoring needs bulk forcing'
+    endif
+  end subroutine check_restoring
 
   subroutine init_forcing()
     integer :: nmiss
@@ -301,31 +299,31 @@ contains
         qair = 0.0_rp; prate = 0.0_rp; lwrad_in = 0.0_rp
         write(*,'(a,i0,a,2es14.6)') 'bulk/COARE forcing, Tair records = ', s_tair%ntot, &
              '  days ', s_tair%times(1), s_tair%times(s_tair%ntot)
-        ! SFLX_CORR: sea-surface salinity restoring data (bulk forcing only)
+        ! restore_sss: sea-surface salinity restoring data (bulk forcing only)
         if (.not. allocated(sss)) allocate(sss(decomp%is:decomp%ie, decomp%js:decomp%je))
         sss = 0.0_rp
-        if (sflx_corr) then
+        if (restore_sss) then
           call bind_series(s_sss, 'sss', 'sss_time', 'r')
-          if (.not. s_sss%ready) error stop 'sflx_corr: sss / sss_time not found in the forcing files'
+          if (.not. s_sss%ready) error stop 'restore_sss: sss / sss_time not found in the forcing files'
           write(*,'(a,f8.3,a,es12.4,a)') 'SSS restoring on: dSSSdt =', dsssdt, ' cm/day (', dsssdt_ms, ' m/s)'
         endif
-        ! QCORRECTION: sea-surface temperature restoring data
+        ! restore_sst: sea-surface temperature restoring data
         if (.not. allocated(sst)) allocate(sst(decomp%is:decomp%ie, decomp%js:decomp%je))
         sst = 0.0_rp
-        if (qcorrection) then
+        if (restore_sst) then
           call bind_series(s_sst, 'sst', 'sst_time', 'r')
-          if (.not. s_sst%ready) error stop 'qcorrection: sst / sst_time not found in the forcing files'
+          if (.not. s_sst%ready) error stop 'restore_sst: sst / sst_time not found in the forcing files'
           write(*,'(a,f8.3,a,es12.4,a)') 'SST restoring on: dSSTdt =', dsstdt, ' cm/day (', dsstdt_ms, ' m/s)'
         endif
-        ! CFLX_CORR: sea-surface DIC and ALK restoring data (the tracers: init_cflx_corr)
+        ! restore_dic_alk: sea-surface DIC and ALK restoring data (the tracers: init_cflx_corr)
         if (.not. allocated(sdic)) allocate(sdic(decomp%is:decomp%ie, decomp%js:decomp%je), &
                                             salk(decomp%is:decomp%ie, decomp%js:decomp%je))
         sdic = 0.0_rp; salk = 0.0_rp
-        if (cflx_corr) then
+        if (restore_dic_alk) then
           call bind_series(s_sdic, 'sDIC', 'sDIC_time', 'r')
           call bind_series(s_salk, 'sALK', 'sALK_time', 'r')
           if (.not. (s_sdic%ready .and. s_salk%ready)) &
-            error stop 'cflx_corr: sDIC / sDIC_time or sALK / sALK_time not found in the forcing files'
+            error stop 'restore_dic_alk: sDIC / sDIC_time or sALK / sALK_time not found in the forcing files'
           write(*,'(a,f8.3,a,es12.4,a)') 'DIC/ALK restoring on: dCdt =', dcdt, ' cm/day (', dcdt_ms, ' m/s)'
         endif
         call warn_unused_restoring()
@@ -407,9 +405,9 @@ contains
       call advance_series(s_prate, tneed)
       call advance_series(s_lwrad, tneed)
       call advance_series(s_bswrad, tneed)
-      if (sflx_corr) call advance_series(s_sss, tneed)
-      if (qcorrection) call advance_series(s_sst, tneed)
-      if (cflx_corr) then
+      if (restore_sss) call advance_series(s_sss, tneed)
+      if (restore_sst) call advance_series(s_sst, tneed)
+      if (restore_dic_alk) then
         call advance_series(s_sdic, tneed)
         call advance_series(s_salk, tneed)
       endif
@@ -435,17 +433,17 @@ contains
              minval(tair), maxval(tair), '  uwnd range=', minval(uwnd), maxval(uwnd)
         logged_bulk = .true.
       endif
-      if (sflx_corr) call fill_r(s_sss, tneed, sss)
-      if (qcorrection) call fill_r(s_sst, tneed, sst)
-      call calc_bulk_coare(uwnd, vwnd, tair, qair, prate, lwrad_in, sflx_corr, dsssdt_ms, sss, &
-                           qcorrection, dsstdt_ms, sst)
+      if (restore_sss) call fill_r(s_sss, tneed, sss)
+      if (restore_sst) call fill_r(s_sst, tneed, sst)
+      call calc_bulk_coare(uwnd, vwnd, tair, qair, prate, lwrad_in, restore_sss, dsssdt_ms, sss, &
+                           restore_sst, dsstdt_ms, sst)
       if (check_bulk_frc_units) then      ! once, after the first step's bulk fluxes, as the CPU
         if (comm_rank() == 0) write(*,'(a)') 'Checking Bulk force units'
         call bulk_units_check(s_qair, 'kg/kg')
         call bulk_units_check(s_prate, 'cm/day')
         check_bulk_frc_units = .false.
       endif
-      if (cflx_corr) then
+      if (restore_dic_alk) then
         ! the passive corrector applies them (the one surface-flux array
         ! with CDR_LITE's, cdrl_psf); from the predicted state at n+1/2,
         ! as the CPU's set_forces before step3d_t
@@ -1187,12 +1185,18 @@ contains
     call pf_drain(s_salk)
   end subroutine frc_prefetch_drain
 
-  subroutine init_cflx_corr()
-    ! CFLX_CORR: the passive indices of DIC, DIC_ALT_CO2, ALK and
+  subroutine init_cflx_corr(marbl_on)
+    ! restore_dic_alk: the passive indices of DIC, DIC_ALT_CO2, ALK and
     ! ALK_ALT_CO2 (MARBL), and the passive surface-flux array at full size.
     ! After init_cdr_lite (which sizes cdrl_psf for CDR_LITE).
+    logical, intent(in) :: marbl_on
     integer(ip) :: m
-    if (.not. cflx_corr) return
+    if (.not. restore_dic_alk) return
+    if (.not. marbl_on) then   ! the CPU's check_restoring_switches
+      write(*,'(a)') 'ERROR: SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs MARBL (use_marbl = .true. in'// &
+                     ' MARBL_BIOGEOCHEMISTRY_SETTINGS). Set restore_dic_alk = .false., or change surf_frc_type or the build.'
+      error stop 'init_cflx_corr: restore_dic_alk needs MARBL'
+    endif
     ic_dic = 0; ic_dica = 0; ic_alk = 0; ic_alka = 0
     do m = 1, n_marbl
       select case (trim(passive_name(m)))
@@ -1203,10 +1207,10 @@ contains
       end select
     enddo
     if (ic_dic == 0 .or. ic_dica == 0 .or. ic_alk == 0 .or. ic_alka == 0) &
-      error stop 'cflx_corr needs the MARBL tracers DIC, DIC_ALT_CO2, ALK and ALK_ALT_CO2 (as roms_bugfix CFLX_CORR with MARBL)'
+      error stop 'restore_dic_alk needs the MARBL tracers DIC, DIC_ALT_CO2, ALK and ALK_ALT_CO2 (as roms_bugfix CFLX_CORR with MARBL)'
     call cdrl_psf_full(ntp)
     psf_cflx = .true.
-    if (comm_rank() == 0) write(*,'(a,4(1x,i0))') 'cflx_corr: passive DIC, DIC_ALT_CO2, ALK, ALK_ALT_CO2 =', &
+    if (comm_rank() == 0) write(*,'(a,4(1x,i0))') 'restore_dic_alk: passive DIC, DIC_ALT_CO2, ALK, ALK_ALT_CO2 =', &
          ic_dic, ic_dica, ic_alk, ic_alka
   end subroutine init_cflx_corr
 
@@ -1217,12 +1221,12 @@ contains
     ! The variable names are the CPU's (surf_flux.F90; a flux file's
     ! upper-case SST/SSS are not restoring data).
     if (comm_rank() /= 0) return
-    if (.not. sflx_corr .and. frc_has_var('sss')) write(*,'(a)') &
-      'WARNING: the forcing files hold sss (SSS restoring data) but &surf_frc_settings sflx_corr is off'
-    if (.not. qcorrection .and. frc_has_var('sst')) write(*,'(a)') &
-      'WARNING: the forcing files hold sst (SST restoring data) but &surf_frc_settings qcorrection is off'
-    if (.not. cflx_corr .and. (frc_has_var('sDIC') .or. frc_has_var('sALK'))) write(*,'(a)') &
-      'WARNING: the forcing files hold sDIC/sALK (DIC/ALK restoring data) but &surf_frc_settings cflx_corr is off'
+    if (.not. restore_sss .and. frc_has_var('sss')) write(*,'(a)') &
+      'WARNING: the forcing files hold sss (SSS restoring data) but &surface_restoring_settings restore_sss is off'
+    if (.not. restore_sst .and. frc_has_var('sst')) write(*,'(a)') &
+      'WARNING: the forcing files hold sst (SST restoring data) but &surface_restoring_settings restore_sst is off'
+    if (.not. restore_dic_alk .and. (frc_has_var('sDIC') .or. frc_has_var('sALK'))) write(*,'(a)') &
+      'WARNING: the forcing files hold sDIC/sALK (DIC/ALK restoring data) but &surface_restoring_settings restore_dic_alk is off'
   end subroutine warn_unused_restoring
 
   logical function frc_has_var(name)
@@ -1888,14 +1892,14 @@ contains
     call bind_bgc(s_dust, 'dust', 'dust_time', '')
     call bind_bgc(s_iron, 'iron', 'iron_time', '')
     if (use_nox_forcing) call bind_bgc(s_nox, 'nox', 'nox_time', &
-         'or set use_nox_forcing = .false. in BGC_SETTINGS for no NOx deposition.')
+         'or set use_nox_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS for no NOx deposition.')
     if (use_nhy_forcing) call bind_bgc(s_nhy, 'nhy', 'nhy_time', &
-         'or set use_nhy_forcing = .false. in BGC_SETTINGS for no NHy deposition.')
+         'or set use_nhy_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS for no NHy deposition.')
     if (use_xco2air_forcing) then
       call bind_bgc(s_xco2, 'xco2_air', 'xco2_time', &
-           'or set use_xco2air_forcing = .false. in BGC_SETTINGS to use xco2air_default.')
+           'or set use_xco2air_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS to use xco2air_default.')
       call bind_bgc(s_xco2a, 'xco2_air_alt', 'xco2_time', &
-           'or set use_xco2air_forcing = .false. in BGC_SETTINGS to use xco2air_default.')
+           'or set use_xco2air_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS to use xco2air_default.')
     endif
     bgc_frc_on = .true.
     write(*,'(a,6l2)') 'MARBL forcing series dust iron nox nhy xco2 xco2_alt ready =', s_dust%ready, &
