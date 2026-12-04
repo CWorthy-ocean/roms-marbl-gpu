@@ -253,7 +253,7 @@ mpiexec -n <ranks> build_gpu/roms_gpu_cuda run namelist.nml
   each release reads (0.11.0 so far) and the later keys it does not.
 - **Output files** are named as UCLA ROMS names them,
   `<output_root_name>_<stream>.<YYYYMMDDHHMMSS>.nc` (streams `his`, `rst`,
-  `avg`, `bgc`, `bgc_avg`, `bgc_dia`, `bgc_dia_avg`, `cdr`, `cdrtrc`, `cdrgas`, `rnd`, `uscl`, and
+  `avg`, `bgc`, `bgc_avg`, `bgc_dia`, `bgc_dia_avg`, `cdr`, `cdrtrc`, `cdrgas`, `rnd`, `uscl`, `zsl`, and
   `<extract_root_name>_bry`), where the date is the model date at which the
   file is started, counted from `&reference_date_settings reference_date`
   (default 2000/1/1). `ocean_time` is in seconds, with `long_name = "Time
@@ -307,6 +307,14 @@ v0.1.2-beta, bit for bit.
 
 ## Changes after v0.1.3-beta
 
+- Output: z-slice output, the UCLA ROMS `&zslice_settings` (`do_zslice`,
+  `output_period_zslice`, `nrpf_zslice`, `ndep`, `vecdep`, `nt_zslice`,
+  `trc2zsc`, `wrt_T_zslice`, `wrt_U_zslice`, `wrt_V_zslice`): tracers, u and
+  v interpolated on the GPU to depths below the free surface, written by
+  the writer ranks to `<root>_zsl.<date>.nc` (double), as UCLA ROMS
+  `zslice_output` (same interpolation, land and below-bottom points 0).
+  Instantaneous only: `zslice_avg = .true.` stops the run. Before, the
+  feature guard stopped on `do_zslice = .true.`.
 - Namelist: UCLA ROMS settings that the GPU model reads but cannot honour
   now stop the run at start-up, naming the key, instead of being ignored:
   `wrt_temp_dia`, `wrt_salt_dia`, `diag_uv`, `diag_trc` (before: a

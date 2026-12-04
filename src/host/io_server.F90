@@ -95,7 +95,9 @@ module io_server
   ! IO_KIND_BGC, IO_KIND_BGCDIA, IO_KIND_BGCDIAAVG: BGC tracers, MARBL diagnostics
   ! and their averages (bgc_out, double).
   integer, parameter, public :: IO_KIND_BGC = 9, IO_KIND_BGCDIA = 10, IO_KIND_BGCDIAAVG = 11
-  integer, parameter :: NKIND = 11
+  ! IO_KIND_ZSL: the z-slice output (zslice_out, _zsl; double).
+  integer, parameter, public :: IO_KIND_ZSL = 12
+  integer, parameter :: NKIND = 12
   integer, parameter :: CMD_OPEN = 1, CMD_PUT = 2, CMD_QUIT = 3
   integer, parameter :: TAG_CMD = 900, TAG_STR = 901, TAG_TIME = 902, TAG_DATA = 910
   integer, parameter :: MAXV = 256, NAMELEN = 32, PATHLEN = 512   ! variables per record: up to ~240 tracers
@@ -1534,6 +1536,9 @@ contains
            '  rec = ', r%rec, '  file ', r%nfile
     elseif (r%fkind == IO_KIND_RND) then
       write(*,'(a,es14.6,a,i0,a,i0)') 'wrote random t = ', r%time, &
+           '  rec = ', r%rec, '  file ', r%nfile
+    elseif (r%fkind == IO_KIND_ZSL) then
+      write(*,'(a,es14.6,a,i0,a,i0)') 'wrote zslice t = ', r%time, &
            '  rec = ', r%rec, '  file ', r%nfile
     else
       write(*,'(a,es14.6,a,i0,a,i0)') 'wrote restart t = ', r%time, &
