@@ -531,6 +531,14 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- The optional group `&tracer_advection_settings` of UCLA ROMS
+  (CWorthy-ocean/ucla-roms#568) is read, with its 13 keys, defaults and
+  start-up checks, so one namelist runs on both models. The schemes are not
+  implemented yet: for now `ts_horizontal` / `bgc_horizontal` `'hsimt'` or
+  `'mpdata'`, `ts_vertical` / `bgc_vertical` `'c4'`, `bgc_posdef_limit`,
+  `posdef_report`, `posdef_output_3d` and `wimp_output_3d` stop at start-up
+  naming the key, and `'spline'` stops because the GPU has no parabolic
+  splines. The defaults, `'u3'` and `'default'` run as before.
 
 ## Numerics
 

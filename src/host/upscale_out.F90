@@ -41,7 +41,7 @@ module upscale_out
 #endif
   implicit none
   private
-  public :: read_upscale_namelist, set_upscale_root, init_upscale_output, wrt_upscale, wrt_upscale_final
+  public :: do_upscale, read_upscale_namelist, set_upscale_root, init_upscale_output, wrt_upscale, wrt_upscale_final
 
   integer  :: nrpf_upscale = 48
   real(rp) :: output_period_upscale = 100.0_rp
