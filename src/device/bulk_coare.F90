@@ -15,9 +15,6 @@ module bulk_coare
   private
 
   real(rp), parameter :: blk_Rgas = 287.1_rp
-  real(rp), parameter :: blk_ZW = 10.0_rp
-  real(rp), parameter :: blk_ZT = 10.0_rp
-  real(rp), parameter :: blk_ZQ = 10.0_rp
   real(rp), parameter :: blk_Zabl = 600.0_rp
   real(rp), parameter :: blk_beta = 1.2_rp
   real(rp), parameter :: blk_Cpa = 1004.67_rp
@@ -37,7 +34,8 @@ module bulk_coare
 
 contains
 
-  subroutine calc_bulk_coare(uwnd, vwnd, tair, qair, prate, lwrad, do_sss, dsss, sss, do_sst, dsst, sst)
+  subroutine calc_bulk_coare(uwnd, vwnd, tair, qair, prate, lwrad, do_sss, dsss, sss, do_sst, dsst, sst, &
+                             blk_ZW, blk_ZT, blk_ZQ)
     real(rp), WORK_ATTR intent(in) :: uwnd(decomp%is:decomp%ie, decomp%js:decomp%je)
     real(rp), WORK_ATTR intent(in) :: vwnd(decomp%is:decomp%ie, decomp%js:decomp%je)
     real(rp), WORK_ATTR intent(in) :: tair(decomp%is:decomp%ie, decomp%js:decomp%je)
@@ -50,6 +48,7 @@ contains
     logical,  intent(in) :: do_sst                 ! QCORRECTION heat-flux correction
     real(rp), intent(in) :: dsst                   ! piston velocity, m/s
     real(rp), WORK_ATTR intent(in) :: sst(decomp%is:decomp%ie, decomp%js:decomp%je)
+    real(rp), intent(in) :: blk_ZW, blk_ZT, blk_ZQ   ! heights (m) of the input wind, air temperature, humidity
     integer(ip) :: i, j, iter, itermax, nx, ny, nz, is, ie, js, je, n_rhs, i_fb, j_fb, qc
     real(rp) :: rho0i, cpi, TseaC, TseaK, TairC, TairK, Qsea, rhoAir
     real(rp) :: VisAir, Hlv, delW, delT, delQ, u10, Zo10, Cd10, Ch10, Ct10, Cd

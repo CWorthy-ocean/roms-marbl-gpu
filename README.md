@@ -531,6 +531,13 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- Bulk-forcing heights (`&surf_frc_settings bulk_wind_height`,
+  `bulk_tair_height`, `bulk_qair_height`), as in UCLA ROMS
+  (CWorthy-ocean/ucla-roms#570): the height in m of the input wind, air
+  temperature and humidity in the COARE bulk formulae. The default is 10 for
+  all three, which reproduces the earlier results bit for bit; each must be
+  greater than 0. Forcing from ERA5's 2 m fields wants 2.0 for
+  `bulk_tair_height` and `bulk_qair_height`.
 
 ## Numerics
 
