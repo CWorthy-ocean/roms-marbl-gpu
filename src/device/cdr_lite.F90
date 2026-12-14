@@ -265,8 +265,8 @@ contains
 
   subroutine cdrl_out_accum(tp, ntr, nn, om, cf, wtrc, wh, wiz, wfg, i0, i1, j0, j1)
     ! One step of the CPU's calc_average over the written points:
-    ! avg = avg*(1-coef) + x*coef with the single-precision coef = 1./navg
-    ! (om = 1-coef, cf = coef, both widened); x the tracer of slot nn, its
+    ! avg = avg*(1-coef) + x*coef with the double-precision coef = 1/navg
+    ! (om = 1-coef, cf = coef); x the tracer of slot nn, its
     ! thickness-weighted value (t*Hz)*coef, its vertical integral (sum
     ! over k = 1..nz of t*Hz), and the DIC tracers' gas flux. One thread per
     ! (output tracer, written wet column) over the levels; land stays 0, as
