@@ -531,6 +531,12 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- Child boundary data (`do_extract`): a nesting-file prefix (child name)
+  longer than 20 characters, C-Star's cap, stops the run at start-up with
+  a message naming it, as in UCLA ROMS (CWorthy-ocean/ucla-roms#567),
+  where, without PIO, a longer prefix was cut and could mix up children.
+  roms_gpu ran such a file correctly (it keeps one child and does not use
+  the cut name); the stop keeps the two models accepting the same files.
 
 ## Numerics
 
