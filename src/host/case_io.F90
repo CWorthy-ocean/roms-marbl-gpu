@@ -41,7 +41,7 @@ module case_io
        passive_hold, set_cdr_lite, passive_finish_list, ncdr, tnu2_tp, n_marbl, cdr0, passive_mirror
   use marbl_gpu, only: marbl_gpu_init_diagnostics
   use marbl_gpu, only: marbl_on, read_marbl_namelist, marbl_gpu_setup_tracers, marbl_gpu_init_forcing, &
-                       marbl_gpu_load_state
+                       marbl_gpu_load_state, marbl_gpu_alloc_limit
   use fs_data, only: fs_alloc_rates, udu, udv, gru, grv, qd, xx, mg_se0, mg_scu, mg_scv, fs_nsc, fs_pot_phase
   use implicit_fs_gpu, only: fs_rst_loaded, fs_on, fs_rst_scal_in, fs_mg_loaded
   implicit none
@@ -892,6 +892,7 @@ contains
     ! so they are allocated once the mask is final.
     call build_tp_columns()
     call alloc_passive()
+    call marbl_gpu_alloc_limit()
     if (ntp > 0) write(*,'(a,i0,a,i0,a,i0,a)') 'passive storage: rank ', comm_rank(), '  columns ', ntpcol, &
          ' of ', (decomp%ie - decomp%is + 1) * (decomp%je - decomp%js + 1), ' (wet + boundary rows)'
     write(*,'(a,i0,a,i0,a,i0,a,i0)') 'dry skip: rank ', comm_rank(), '  wet ', nwet, &

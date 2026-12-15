@@ -531,6 +531,20 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- MARBL tendency limit (`&marbl_biogeochemistry_settings
+  marbl_tendency_limit`, CWorthy-ocean/ucla-roms#569): `'none'` (default)
+  applies MARBL's interior tendencies as before, bit for bit. `'count'` also
+  logs, once a model day and after the run's last MARBL call, the cells where
+  they would make a tracer negative; `'column'` scales a column's tendencies
+  by its smallest factor; `'cell'` scales each cell by its own factor and
+  takes the export a scaled cell no longer makes out of the remineralization
+  below it, conserving the column's C, N, P, Si, Fe and alkalinity. The other
+  modes keep the column's tendencies (and 'cell' the particle fluxes) in extra
+  device arrays until the column is limited: 8 bytes per wet column, level
+  and MARBL tracer, and for 'cell' 21 doubles more per wet column and level.
+  On MiniPac at 2x2 (32 MARBL tracers, 77 % of the columns wet, the default
+  wet-balanced tiles) that is about 1.1 GB per GPU, 1.8 GB with 'cell';
+  `'none'` allocates nothing.
 
 ## Numerics
 

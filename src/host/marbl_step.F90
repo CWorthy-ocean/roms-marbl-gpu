@@ -25,6 +25,7 @@ module marbl_gpu
   use marbl_host
   use marbl_sflux_mod
   use marbl_interior_mod
+  use marbl_tendency_limit_mod
 #ifdef USE_CUDA
   use cudafor
 #endif
@@ -72,6 +73,7 @@ module marbl_gpu
   public :: read_marbl_namelist
   public :: marbl_gpu_setup_tracers
   public :: marbl_gpu_init_forcing
+  public :: marbl_gpu_alloc_limit
   public :: marbl_gpu_load_state
   public :: marbl_gpu_step
   public :: marbl_gpu_init_diagnostics
@@ -92,15 +94,16 @@ contains
     integer :: ios
     character(len=512) :: cfg
     real(rp) :: tstep
-    logical :: exists
+    logical :: exists, ok
     character(len=32) :: marbl_tracers_to_write(64)
     character(len=400) :: marbl_diagnostics_to_write(64)
     character(len=512) :: msg
     logical :: use_marbl, interp_bgc_frc
+    character(len=8) :: marbl_tendency_limit
     real(rp) :: xco2air_default
     namelist /marbl_biogeochemistry_settings/ use_marbl, marbl_config_file, marbl_timestep, &
          marbl_tracers_to_write, marbl_diagnostics_to_write, use_constant_Fe, constant_Fe_value, &
-         interp_bgc_frc, use_xco2air_forcing, xco2air_default, use_nox_forcing, use_nhy_forcing
+         marbl_tendency_limit, interp_bgc_frc, use_xco2air_forcing, xco2air_default, use_nox_forcing, use_nhy_forcing
     use_marbl = .false.
     marbl_config_file = 'marbl_in'
     marbl_timestep = 3600.0_rp
@@ -108,6 +111,7 @@ contains
     marbl_diagnostics_to_write = ''
     use_constant_Fe = .false.
     constant_Fe_value = 3.0e-3_rp
+    marbl_tendency_limit = 'none'
     interp_bgc_frc = .false.            ! read and ignored: it only selects UCLA ROMS's forcing grid
     use_xco2air_forcing = .true.; use_nox_forcing = .true.; use_nhy_forcing = .true.
     xco2air_default = 284.7_rp          ! ppm
@@ -133,6 +137,14 @@ contains
       if (constant_Fe_value < 0.0_rp) error stop 'use_constant_Fe: constant_Fe_value must be non-negative'
       write(*,'(a,es12.5,a)') 'MARBL Fe held constant at ', constant_Fe_value, ' (use_constant_Fe)'
     endif
+    ! positivity scaling of MARBL's interior tendencies (ucla-roms #569)
+    call marbl_tendency_limit_set(marbl_tendency_limit, ok)
+    if (.not. ok) then
+      write(*,'(a)') "ERROR: marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got '"// &
+           trim(marbl_tendency_limit)//"'"
+      error stop 'read_marbl_namelist: marbl_tendency_limit'
+    endif
+    write(*,'(1x,a,a)') 'MARBL interior tendency positivity scaling (marbl_tendency_limit): ', trim(marbl_tendency_limit)
     ! "" runs MARBL with its defaults; a named file that does not exist
     ! stops the run, as on the CPU (path relative to the namelist directory)
     cfg = marbl_config_file
@@ -186,6 +198,13 @@ contains
     sf_xco2_alt = xco2_default
     write(*,'(a,i0,a,f8.1,a)') 'MARBL timestep ratio ', marbl_timestep_ratio, '  (', marbl_timestep, ' s)'
   end subroutine marbl_gpu_setup_tracers
+
+  ! The storage of marbl_tendency_limit (nothing with the mode 'none'): at start-up, after the wet
+  ! list and alloc_passive, so that an out-of-memory stops the run before the first step.
+  subroutine marbl_gpu_alloc_limit()
+    if (.not. marbl_on) return
+    call marbl_tendency_limit_prepare(decomp%nz, n_marbl)
+  end subroutine marbl_gpu_alloc_limit
 
   subroutine marbl_gpu_init_forcing()
     if (.not. marbl_on) return
@@ -260,8 +279,14 @@ contains
     ! interior: carbonate chemistry, then the column ecosystem/sinking sweep
     call marbl_carbonate_compute(ntp, nz, nn, 3_ip, tp, nt, t, z_r, rmask)
     if (marbl_need_zsat) call marbl_zsat_compute(nz, z_r, z_w, rmask)
-    call marbl_interior_compute(ntp, nz, nn, 3_ip, tp, nt, t, z_r, z_w, Hz, rmask, sf_dust, dtm, .false.)
+    if (tl_mode == tl_none) then
+      call marbl_interior_compute(ntp, nz, nn, 3_ip, tp, nt, t, z_r, z_w, Hz, rmask, sf_dust, dtm, .false.)
+    else
+      ! marbl_tendency_limit: keep the column's tendencies, then limit and apply them
+      call marbl_tendency_limit_compute(ntp, nmb, nz, nn, 3_ip, tp, nt, t, z_r, z_w, Hz, rmask, sf_dust, dtm, hold_itr)
+    endif
     call rt_dev_end()
+    if (tl_mode /= tl_none) call marbl_tendency_limit_report(nmb, dtm, marbl_timestep_ratio)
     ncalls = ncalls + 1
     ! Carbonate solver failures (no pH bracket, or no convergence) are
     ! MARBL errors, and the CPU model aborts on them; so does this one,
