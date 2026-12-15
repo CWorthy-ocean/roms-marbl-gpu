@@ -538,11 +538,19 @@ v0.1.2-beta, bit for bit.
   runs: thickness-aware C4 in the corrector as well as the predictor, with no
   upwind diffusion. `active_horizontal` / `passive_horizontal` `'hsimt'` runs: the
   HSIMT scheme advects horizontally and vertically from the concentration at
-  time n (the implicit vertical solve still runs). The other settings are
-  not implemented yet and stop at start-up naming the key:
-  `passive_horizontal` `'mpdata'`, and `passive_posdef_limit` or
-  `posdef_report` = `.true.`. `'spline'` stops
-  because the GPU has no parabolic splines.
+  time n (the implicit vertical solve still runs). `passive_posdef_limit`
+  runs: the positivity-only flux limiter scales the advection and lateral
+  diffusion fluxes of every passive tracer so that they cannot take a cell
+  below zero (conservative; an already-negative cell keeps its value;
+  sources and river faces are not limited; T and S are never limited), and
+  `posdef_report` prints its daily report. Instead of storing three
+  tracer-sized face-flux arrays (about 4 GB per GPU on MiniPac 2x2), each
+  of two kernels forms every face from both of its cells (4 evaluations of
+  each face against 2 in the unlimited path), and the river faces are
+  added after the limited update; it needs one extra tracer-sized double
+  array. The other settings are not implemented yet and stop at start-up
+  naming the key: `passive_horizontal` `'mpdata'`. `'spline'` stops because the GPU has no
+  parabolic splines.
 
 ## Numerics
 

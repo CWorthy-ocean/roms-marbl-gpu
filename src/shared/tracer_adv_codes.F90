@@ -9,6 +9,7 @@ module tracer_adv_codes
   private
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4
   public :: ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme
+  public :: posdef_on, posdef_rep_on
   public :: vert_centered, horiz_hsimt
 
   integer(ip), parameter :: SCHEME_DEFAULT = 0, SCHEME_MPDATA = 1, SCHEME_HSIMT = 2
@@ -17,6 +18,9 @@ module tracer_adv_codes
   ! Resolved horizontal (SCHEME_*) and vertical (VSCHEME_*) scheme of each block
   integer(ip), save :: ts_scheme = SCHEME_DEFAULT, bgc_scheme = SCHEME_DEFAULT
   integer(ip), save :: ts_vscheme = VSCHEME_U3, bgc_vscheme = VSCHEME_U3
+  ! bgc_posdef_limit (the positivity-only limiter of every passive tracer; T and S are never limited) and
+  ! posdef_report (its daily report)
+  logical, save :: posdef_on = .false., posdef_rep_on = .false.
 
 contains
 

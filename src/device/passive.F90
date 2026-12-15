@@ -24,7 +24,8 @@ module passive_mod
   use rivers_mod, only: river_on, rivers_tp, RIV_PRE, RIV_COR
   use cdr_src_mod, only: cdr_on, cdr_apply_tp
   use cdr_lite_mod, only: cdrl_on, cdrl_psf, psf_cflx
-  use tracer_adv_codes, only: bgc_vscheme, vert_centered
+  use tracer_adv_codes, only: bgc_vscheme, vert_centered, posdef_on
+  use passive_limit_mod, only: passive_limit_alloc, passive_limit_adv_run, passive_limit_t3dmix_run
 #ifdef USE_CUDA
   use arch_mod, only: work_stream
 #endif
@@ -240,6 +241,9 @@ contains
       allocate(tb_south(is:ie, nz, ntp), tb_north(is:ie, nz, ntp))
       tb_west = 0.0_rp; tb_east = 0.0_rp; tb_south = 0.0_rp; tb_north = 0.0_rp
     endif
+    ! bgc_posdef_limit: the limiter's R array. alloc_passive returns early for ntp <= 0, so this is
+    ! posdef_on .and. ntp > 0, the condition of case_io's passive_limit_init.
+    if (posdef_on) call passive_limit_alloc(ntp)
   end subroutine alloc_passive
 
   subroutine init_passive()
@@ -318,12 +322,28 @@ contains
     ! (time n; ohz was prepared by step3d_t), and the column pass only forces
     ! and solves. The slot-3 exchange below is not used by that pass (only by
     ! t3dmix): no change in this stage.
+    ! posdef_on (bgc_posdef_limit): the limited update of passive_limit_mod replaces the horizontal and vertical
+    ! advection of either scheme; the order of the sources is in the header of passive_limit_mod.
     real(rp), intent(in) :: dt_in
     logical, intent(in) :: hs
     if (ntp <= 0) return
     ! slot nrhs (= 3): exchange started by pre_step3d after the predictor's
     ! boundary update, completed here
     call halo_tp_finish(tp, ntp)
+    if (posdef_on) then
+      ! bgc_posdef_limit: the CDR releases first (the CPU's limiter content includes them), then the limited
+      ! horizontal and vertical advection (passive_limit_mod), the river faces after it (unlimited), and the
+      ! column pass with the implicit solve only
+      if (cdr_on) call cdr_apply_tp(tp, ntp, nnew, dt_in)
+      call passive_limit_adv_run(tp, ntp, hs, merge(nstp, nrhs, hs), nnew, dt_in, &
+                                 merge(1_ip, 0_ip, vert_centered(bgc_vscheme)))
+      if (river_on) call rivers_tp(tp, ntp, RIV_COR, nnew, dt_in)
+      call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), &
+                              vadv=.false., use_fwd=.false., mirror=passive_mirror, &
+                              sflx_on=cdrl_on .or. psf_cflx, psf=cdrl_psf)
+      call passive_t3dbc()
+      return
+    endif
     if (hs) then
       call passive_hsimt_run(tp, ntp, nstp, nnew, dt_in)
     else
@@ -350,7 +370,11 @@ contains
     ! tnu2_tp(itp) plus the sponge ramp (t3dmix for tp; one thread per
     ! tracer and cell).
     if (ntp <= 0) return
-    call passive_t3dmix_run(tp, ntp, nrhs, nnew, dt, tnu2_tp)
+    if (posdef_on) then
+      call passive_limit_t3dmix_run(tp, ntp, nrhs, nnew, dt, tnu2_tp)   ! bgc_posdef_limit: limited fluxes
+    else
+      call passive_t3dmix_run(tp, ntp, nrhs, nnew, dt, tnu2_tp)
+    endif
     ! A held tracer (use_constant_Fe) is reset after its last update of the
     ! step, in every slot, before the exchange below sends it.
     call passive_hold(0_ip)

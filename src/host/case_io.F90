@@ -14,7 +14,8 @@ module case_io
   use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
   use cpu_only_groups, only: read_cpu_only_groups
   use tracer_adv_nml, only: read_tracer_adv_namelist
-  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt
+  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt, posdef_on
+  use passive_limit_mod, only: passive_limit_init
   use hsimt_mod, only: hsimt_init
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
@@ -41,7 +42,7 @@ module case_io
   use sponge_io, only: load_rst_ub, init_spn_arrays, set_sponge_global_atts
   use sponge_out, only: set_spn_root, init_spn_output
   use passive_mod, only: ntp, tp, read_passive_namelist, alloc_passive, init_passive, passive_name, &
-       passive_hold, set_cdr_lite, passive_finish_list, ncdr, tnu2_tp, n_marbl, cdr0, passive_mirror
+       passive_hold, set_cdr_lite, passive_finish_list, ncdr, tnu2_tp, n_marbl, cdr0, passive_mirror, cpu_tracer_index
   use marbl_gpu, only: marbl_gpu_init_diagnostics
   use marbl_gpu, only: marbl_on, read_marbl_namelist, marbl_gpu_setup_tracers, marbl_gpu_init_forcing, &
                        marbl_gpu_load_state
@@ -967,6 +968,9 @@ contains
     call wall_stamp('river init')
     call init_cdr(case_grdname)       ! CDR releases (passive list and columns final)
     call wall_stamp('cdr init')
+    ! passive_posdef_limit: the report's tracer names and CPU order, and the CPU's diff_on (a tracer tnu2 or sponge)
+    if (posdef_on .and. ntp > 0) call passive_limit_init([(passive_name(m_trc), m_trc = 1, ntp)], &
+         [(cpu_tracer_index(m_trc, .true.), m_trc = 1, ntp)], any(case_tnu2 /= 0.0_rp) .or. case_v_sponge_trc /= 0.0_rp)
     call init_cdr_lite()              ! CDR_LITE surface forcing (binds forcing series)
     call init_cflx_corr(marbl_on)     ! restore_dic_alk tracers (after init_cdr_lite sizes cdrl_psf)
     call wall_stamp('cdr_lite init')

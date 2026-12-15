@@ -26,6 +26,8 @@ module passive_column_mod
   implicit none
   private
   public :: passive_horiz_run, passive_hsimt_run, passive_t3dmix_run, passive_column_run
+  ! face routines shared with the positivity limiter (passive_limit_mod)
+  public :: up3_faces, vflux_face, t3dmix_faces, stencil_cols, HLEV
   ! Levels per thread in the horizontal kernels: the column quantities
   ! (stencil columns, mask tests, edges) are formed once per HLEV levels.
   ! The kernels' launch_bounds assume blocks of at most 128 threads (ntr <= 128).
@@ -171,11 +173,104 @@ contains
   end subroutine c4_faces
 
   DEVICE_ATTR
+  subroutine up3_faces(t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, wedge, eedge, sedge, nedge, &
+                       um0, um1, um2, um3, vm0, vm1, vm2, vm3, bu0, bu1, bu2, bu3, bv0, bv1, bv2, bv3, &
+                       brw, brc, bre, brs, brn, fu1, fu2, fv1, fv2, ow, oe, os, on, fxw, fxe, fes, fen)
+    ! The four UP3 face fluxes of a cell (west, east, south, north); ow/oe/os/on: the face is on
+    ! an open-boundary edge and gets the inflow term (open_edge_codes). The face between two cells is
+    ! the same expression from either side (the east face of one cell, the west face of the next),
+    ! which the positivity limiter (passive_limit_mod) relies on. The expressions are those of up3_div, which is
+    ! kept in its own form: splitting it into this routine added a stack frame to up3_kernel.
+    ! The face expressions must stay identical to up3_div's: edit both together.
+    real(rp), intent(in) :: t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, fu1, fu2, fv1, fv2
+    real(rp), intent(in) :: um0, um1, um2, um3, vm0, vm1, vm2, vm3
+    logical, intent(in) :: wedge, eedge, sedge, nedge, bu0, bu1, bu2, bu3, bv0, bv1, bv2, bv3
+    logical, intent(in) :: brw, brc, bre, brs, brn, ow, oe, os, on
+    real(rp), intent(out) :: fxw, fxe, fes, fen
+    real(rp) :: dcw, dlw, drw, dre, face_t
+    dcw = selm(t0 - xm1, bu1)
+    if (wedge) then
+      dlw = dcw
+    else
+      dlw = selm(xm1 - xm2, bu0)
+    endif
+    drw = selm(xp1 - t0, bu2)
+    if (brw .and. brc) then
+      face_t = 0.5_rp * (xm1 + t0)
+    elseif (brw) then
+      face_t = xm1
+    elseif (brc) then
+      face_t = t0
+    else
+      face_t = 0.0_rp
+    endif
+    fxw = selm(face_t * fu1 - coef_up3 * ( &
+          (dcw - dlw) * um0 * um1 * max(fu1, 0.0_rp) + (drw - dcw) * um1 * um2 * min(fu1, 0.0_rp)), bu1)
+    if (eedge) then
+      dre = drw
+    else
+      dre = selm(xp2 - xp1, bu3)
+    endif
+    if (brc .and. bre) then
+      face_t = 0.5_rp * (t0 + xp1)
+    elseif (brc) then
+      face_t = t0
+    elseif (bre) then
+      face_t = xp1
+    else
+      face_t = 0.0_rp
+    endif
+    fxe = selm(face_t * fu2 - coef_up3 * ( &
+          (drw - dcw) * um1 * um2 * max(fu2, 0.0_rp) + (dre - drw) * um2 * um3 * min(fu2, 0.0_rp)), bu2)
+    dcw = selm(t0 - ym1, bv1)
+    if (sedge) then
+      dlw = dcw
+    else
+      dlw = selm(ym1 - ym2, bv0)
+    endif
+    drw = selm(yp1 - t0, bv2)
+    if (brs .and. brc) then
+      face_t = 0.5_rp * (ym1 + t0)
+    elseif (brs) then
+      face_t = ym1
+    elseif (brc) then
+      face_t = t0
+    else
+      face_t = 0.0_rp
+    endif
+    fes = selm(face_t * fv1 - coef_up3 * ( &
+          (dcw - dlw) * vm0 * vm1 * max(fv1, 0.0_rp) + (drw - dcw) * vm1 * vm2 * min(fv1, 0.0_rp)), bv1)
+    if (nedge) then
+      dre = drw
+    else
+      dre = selm(yp2 - yp1, bv3)
+    endif
+    if (brc .and. brn) then
+      face_t = 0.5_rp * (t0 + yp1)
+    elseif (brc) then
+      face_t = t0
+    elseif (brn) then
+      face_t = yp1
+    else
+      face_t = 0.0_rp
+    endif
+    fen = selm(face_t * fv2 - coef_up3 * ( &
+          (drw - dcw) * vm1 * vm2 * max(fv2, 0.0_rp) + (dre - drw) * vm2 * vm3 * min(fv2, 0.0_rp)), bv2)
+    if (ow) fxw = fxw + selm(0.5_rp * (xm1 - t0) * max(fu1, 0.0_rp), bu1)
+    if (oe) fxe = fxe + selm(0.5_rp * (xp1 - t0) * min(fu2, 0.0_rp), bu2)
+    if (os) fes = fes + selm(0.5_rp * (ym1 - t0) * max(fv1, 0.0_rp), bv1)
+    if (on) fen = fen + selm(0.5_rp * (yp1 - t0) * min(fv2, 0.0_rp), bv2)
+  end subroutine up3_faces
+
+  DEVICE_ATTR
   subroutine up3_div(t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, wedge, eedge, sedge, nedge, &
                      um0, um1, um2, um3, vm0, vm1, vm2, vm3, bu0, bu1, bu2, bu3, bv0, bv1, bv2, bv3, &
                      brw, brc, bre, brs, brn, fu1, fu2, fv1, fv2, ow, oe, os, on, hdiv)
     ! fxe - fxw + fen - fes with the UP3 faces; ow/oe/os/on: the face is on
-    ! an open-boundary edge and gets the inflow term (open_edge_codes)
+    ! an open-boundary edge and gets the inflow term (open_edge_codes).
+    ! up3_faces has the same face expressions (for the limiter); this routine is left
+    ! in its original form so that the default corrector's code is unchanged.
+    ! The face expressions below must stay identical to up3_faces': edit both together.
     real(rp), intent(in) :: t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, fu1, fu2, fv1, fv2
     real(rp), intent(in) :: um0, um1, um2, um3, vm0, vm1, vm2, vm3
     logical, intent(in) :: wedge, eedge, sedge, nedge, bu0, bu1, bu2, bu3, bv0, bv1, bv2, bv3
@@ -256,6 +351,44 @@ contains
     if (on) fen = fen + selm(0.5_rp * (yp1 - t0) * min(fv2, 0.0_rp), bv2)
     hdiv = fxe - fxw + fen - fes
   end subroutine up3_div
+
+  DEVICE_ATTR
+  function vflux_face(kf, nz, ctr, rm, w, tkm1, tk, tkp1, tkp2, hkm1, hk, hkp1, hkp2) result(fz)
+    ! The explicit vertical flux of the face between levels kf and kf+1 (1 <= kf <= nz-1): the arithmetic of
+    ! column_col's sliding window (thickness-aware C4 face values tplus/tminus, centred for ctr = 1, else
+    ! upwind-weighted by the sign of w; dlt_m = 0 at the bottom face, dlt_p = 0 at the surface face; masked by
+    ! rm). tkm1..tkp2 and hkm1..hkp2: the tracer and Hz at levels kf-1..kf+2; tkm1/hkm1 are not used at kf = 1,
+    ! tkp2/hkp2 not at kf = nz-1 (the caller passes clamped, finite values there). The face is the same
+    ! expression from the cell below and the cell above. It is a copy of column_col's face arithmetic: the
+    ! two must stay identical, edit both together.
+    integer(ip), value :: kf, nz, ctr
+    real(rp), value :: rm, w, tkm1, tk, tkp1, tkp2, hkm1, hk, hkp1, hkp2
+    real(rp) :: fz, dlt, dlt_m, dlt_p, hkm, hkp2_, tlin, tplus, tminus
+    dlt = (tkp1 - tk) / max(hk + hkp1, 1.0e-30_rp)
+    if (kf == 1) then
+      dlt_m = 0.0_rp
+      hkm = hk
+    else
+      dlt_m = (tk - tkm1) / max(hkm1 + hk, 1.0e-30_rp)
+      hkm = hkm1
+    endif
+    if (kf == nz - 1) then
+      dlt_p = 0.0_rp
+      hkp2_ = hkp1
+    else
+      dlt_p = (tkp2 - tkp1) / max(hkp1 + hkp2, 1.0e-30_rp)
+      hkp2_ = hkp2
+    endif
+    tlin = (hkp1 * tk + hk * tkp1) / max(hk + hkp1, 1.0e-30_rp)
+    tplus = tlin - hk * hkp1 * (dlt - dlt_m) / max(hkm + hk + hkp1, 1.0e-30_rp)
+    tminus = tlin - hk * hkp1 * (dlt_p - dlt) / max(hk + hkp1 + hkp2_, 1.0e-30_rp)
+    if (ctr == 1) then
+      fz = 0.5_rp * (tplus + tminus) * w
+    else
+      fz = tplus * max(w, 0.0_rp) + tminus * min(w, 0.0_rp)
+    endif
+    fz = apply_mask(fz, rm)
+  end function vflux_face
 
   DEVICE_ATTR
   subroutine stencil_cols(ci, i, nx, ncl, nwet, nbt_, nb8)
@@ -467,21 +600,21 @@ contains
 
   ! ------------------------------ lateral diffusion, one thread per (tracer, cell)
   DEVICE_ATTR
-  subroutine t3dmix_point(itr, ci, i, j, k, nr, nn, dtl, ntr, nx, is, ie, js, je, nz, nslot, &
-                          tp_, nbt_, ncl, nwet, Hz_, pm_, pn_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_)
-    ! Harmonic diffusion along s-surfaces, faces computed inline (same
-    ! expressions as the former passive_t3dmix). The diffusivity of tracer
+  subroutine t3dmix_faces(itr, ci, i, j, k, nr, ntr, is, ie, js, je, nz, nslot, &
+                          tp_, nbt_, ncl, nwet, Hz_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_, fxw, fxe, fes, fen)
+    ! The four diffusive face fluxes (west, east, south, north) of cell (i, j, k) from slot nr, in the sign of
+    ! the update t += dt*pm*pn*(fxe - fxw + fen - fes)/Hz. The diffusivity of tracer
     ! itr is tnu_(itr) + sp_(i, j), its background tnu2 plus the sponge ramp:
     ! the CPU's diff2(i, j, itrc), summed in the same order (mixing.F90 then
     ! set_nudgcof).
-    integer(ip), intent(in) :: itr, ci, i, j, k, nr, nn, ntr, nx, is, ie, js, je, nz, nslot
-    real(rp), intent(in) :: dtl
+    integer(ip), intent(in) :: itr, ci, i, j, k, nr, ntr, is, ie, js, je, nz, nslot
     integer(ip), intent(in) :: ncl, nwet, nbt_(8, nwet)
-    real(pp), intent(inout) :: tp_(ntr, 0:ncl, nz, nslot)
-    real(rp), intent(in) :: Hz_(is:ie, js:je, nz), pm_(is:ie, js:je), pn_(is:ie, js:je)
+    real(pp), intent(in) :: tp_(ntr, 0:ncl, nz, nslot)
+    real(rp), intent(in) :: Hz_(is:ie, js:je, nz)
     real(rp), intent(in) :: pmon_u_(is:ie, js:je), pnom_v_(is:ie, js:je), umask_(is:ie, js:je), vmask_(is:ie, js:je)
     real(rp), intent(in) :: sp_(is:ie, js:je), tnu_(ntr)
-    real(rp) :: fxw, fxe, fes, fen, bg
+    real(rp), intent(out) :: fxw, fxe, fes, fen
+    real(rp) :: bg
     bg = tnu_(itr)
     fxw = apply_mask(0.25_rp * ((bg + sp_(i, j)) + (bg + sp_(i - 1, j))) * &
          pmon_u_(i, j) * (Hz_(i, j, k) + Hz_(i - 1, j, k)) * &
@@ -495,6 +628,23 @@ contains
     fen = apply_mask(0.25_rp * ((bg + sp_(i, j + 1)) + (bg + sp_(i, j))) * &
          pnom_v_(i, j + 1) * (Hz_(i, j + 1, k) + Hz_(i, j, k)) * &
          (real(tp_(itr, nbt_(7, ci), k, nr), rp) - real(tp_(itr, ci, k, nr), rp)), vmask_(i, j + 1))
+  end subroutine t3dmix_faces
+
+  DEVICE_ATTR
+  subroutine t3dmix_point(itr, ci, i, j, k, nr, nn, dtl, ntr, nx, is, ie, js, je, nz, nslot, &
+                          tp_, nbt_, ncl, nwet, Hz_, pm_, pn_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_)
+    ! Harmonic diffusion along s-surfaces, faces of t3dmix_faces (same
+    ! expressions as the former passive_t3dmix).
+    integer(ip), intent(in) :: itr, ci, i, j, k, nr, nn, ntr, nx, is, ie, js, je, nz, nslot
+    real(rp), intent(in) :: dtl
+    integer(ip), intent(in) :: ncl, nwet, nbt_(8, nwet)
+    real(pp), intent(inout) :: tp_(ntr, 0:ncl, nz, nslot)
+    real(rp), intent(in) :: Hz_(is:ie, js:je, nz), pm_(is:ie, js:je), pn_(is:ie, js:je)
+    real(rp), intent(in) :: pmon_u_(is:ie, js:je), pnom_v_(is:ie, js:je), umask_(is:ie, js:je), vmask_(is:ie, js:je)
+    real(rp), intent(in) :: sp_(is:ie, js:je), tnu_(ntr)
+    real(rp) :: fxw, fxe, fes, fen
+    call t3dmix_faces(itr, ci, i, j, k, nr, ntr, is, ie, js, je, nz, nslot, &
+                      tp_, nbt_, ncl, nwet, Hz_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_, fxw, fxe, fes, fen)
     tp_(itr, ci, k, nn) = real(real(tp_(itr, ci, k, nn), rp) + dtl * pm_(i, j) * pn_(i, j) * &
          (fxe - fxw + fen - fes) / max(Hz_(i, j, k), 1.0e-30_rp), pp)
   end subroutine t3dmix_point
@@ -508,8 +658,9 @@ contains
     ! the intermediate dc kept in place in tpn (slot nn); then the back
     ! substitution. tps = slot ts (the advected field, not written).
     ! ctr = 1: centred (predictor, and the corrector of VSCHEME_C4), 0:
-    ! upwind-weighted (U3 corrector). vadv = false: no explicit vertical flux (the
-    ! corrector of an HSIMT block, whose kernel applied it); the implicit solve
+    ! upwind-weighted (U3 corrector). The face arithmetic of the sliding window is copied in vflux_face (the
+    ! positivity limiter's vertical faces): edit both together. vadv = false: no explicit vertical flux (the
+    ! corrector of an HSIMT block, whose kernel applied it, or the limited corrector of passive_limit_mod); the implicit solve
     ! is unchanged (every level then takes the general branch, with the Hz(k+2) and We loads it does not use). mir = 1:
     ! tracer 1 receives salinity's surface flux and the KPP nonlocal term
     ! between the vertical advection and the solve. sfo = 1: every other

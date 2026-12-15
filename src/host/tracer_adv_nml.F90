@@ -7,7 +7,8 @@ module tracer_adv_nml
   ! uniform, so the GPU keeps one scheme code and one vertical code per block (ts = active: temperature and
   ! salinity; bgc = passive: every other tracer, MARBL, generic and CDR_LITE) as a deliberate simplification.
   !
-  ! HSIMT runs (hsimt_mod). MPDATA, the positivity limiter and its outputs are not implemented yet: every such
+  ! HSIMT runs (hsimt_mod), and so does the positivity limiter with its daily report (passive_limit_mod; the flags
+  ! posdef_on and posdef_rep_on of tracer_adv_codes). MPDATA is not implemented yet: every such
   ! setting stops at start-up (not_implemented_yet), one statement per key (active_horizontal = 'mpdata' is stopped
   ! earlier by resolve_block, on both models). The GPU has no parabolic splines, so a 'spline' vertical scheme
   ! stops for good.
@@ -17,7 +18,7 @@ module tracer_adv_nml
   use kinds
   use nml_util, only: nml_stop, nml_not_gpu
   use tracer_adv_codes, only: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4, &
-                              ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme
+                              ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme, posdef_on, posdef_rep_on
   use comm_mod, only: comm_rank
   implicit none
   private
@@ -72,6 +73,8 @@ contains
          call fail('posdef_report needs passive_posdef_limit = .true.')
 
     call not_implemented_yet()
+    posdef_on = passive_posdef_limit
+    posdef_rep_on = posdef_report
 
     changed = ts_scheme /= SCHEME_DEFAULT .or. bgc_scheme /= SCHEME_DEFAULT .or. ts_vscheme /= VSCHEME_U3 .or. &
               bgc_vscheme /= VSCHEME_U3 .or. passive_posdef_limit .or. posdef_report
@@ -81,8 +84,6 @@ contains
   subroutine not_implemented_yet()
     ! Settings whose scheme is not on the GPU yet. One statement per key; a later stage removes its own.
     call yet('passive_horizontal', bgc_scheme == SCHEME_MPDATA, "'"//trim(passive_horizontal)//"'")
-    call yet('passive_posdef_limit', passive_posdef_limit, '.true.')
-    call yet('posdef_report', posdef_report, '.true.')
   end subroutine not_implemented_yet
 
   subroutine yet(key, on, value)
