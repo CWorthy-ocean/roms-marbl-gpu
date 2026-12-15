@@ -19,12 +19,13 @@ module passive_column_mod
   use gpu_state
   use gpu_state, only: nwet, wet_i, wet_j
   use formulas
+  use hsimt_mod, only: hsimt_fx, hsimt_fy, hsimt_fz
 #ifdef USE_CUDA
   use cudafor
 #endif
   implicit none
   private
-  public :: passive_horiz_run, passive_t3dmix_run, passive_column_run
+  public :: passive_horiz_run, passive_hsimt_run, passive_t3dmix_run, passive_column_run
   ! Levels per thread in the horizontal kernels: the column quantities
   ! (stencil columns, mask tests, edges) are formed once per HLEV levels.
   ! The kernels' launch_bounds assume blocks of at most 128 threads (ntr <= 128).
@@ -424,6 +425,46 @@ contains
     enddo
   end subroutine up3_col
 
+  DEVICE_ATTR
+  subroutine hsimt_col(itr, ci, i, j, k0, k1, dtp, ntr, nx, ny, nz, west, east, south, north, &
+                       tps, tpn, nbt_, ncl, nwet)
+    ! HSIMT corrector at levels k0:k1 (hsimt_mod: the CPU's hsimt_hflux / hsimt_vflux): the flux divergence of the
+    ! faces of tps (slot ts = nstp, time n) is subtracted from tpn (slot nn) in one expression, horizontal and
+    ! vertical. The horizontal stencil columns come from the table as in up3_col; a neighbour on land is column 0
+    ! (zero) or a wet column of the row, finite either way and removed by the masks of the face functions.
+    ! Cost: every face flux (x, y and z) is formed twice, once by each cell that shares it.
+    integer(ip), intent(in) :: itr, ci, i, j, k0, k1, ntr, nx, ny, nz
+    integer(ip), intent(in) :: west, east, south, north
+    real(rp), intent(in) :: dtp
+    integer(ip), intent(in) :: ncl, nwet, nbt_(8, nwet)
+    real(pp), intent(in) :: tps(ntr, 0:ncl, nz)
+    real(pp), intent(inout) :: tpn(ntr, 0:ncl, nz)
+    real(rp) :: dtpp, t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, zm2, zm1, zp1, zp2, fzt, fzb
+    integer(ip) :: nb8(8), k
+    call stencil_cols(ci, i, nx, ncl, nwet, nbt_, nb8)
+    dtpp = dtp * pm(i, j) * pn(i, j)
+    do k = k0, k1
+      t0 = real(tps(itr, ci, k), rp)
+      xm2 = real(tps(itr, nb8(1), k), rp); xm1 = real(tps(itr, nb8(2), k), rp)
+      xp1 = real(tps(itr, nb8(3), k), rp); xp2 = real(tps(itr, nb8(4), k), rp)
+      ym2 = real(tps(itr, nb8(5), k), rp); ym1 = real(tps(itr, nb8(6), k), rp)
+      yp1 = real(tps(itr, nb8(7), k), rp); yp2 = real(tps(itr, nb8(8), k), rp)
+      ! levels k-2..k+2, clamped: hsimt_fz ignores the ones it does not need
+      zm2 = real(tps(itr, ci, max(k - 2, 1)), rp); zm1 = real(tps(itr, ci, max(k - 1, 1)), rp)
+      zp1 = real(tps(itr, ci, min(k + 1, nz)), rp); zp2 = real(tps(itr, ci, min(k + 2, nz)), rp)
+      fzt = 0.0_rp
+      fzb = 0.0_rp
+      if (k < nz) fzt = hsimt_fz(i, j, k, nz, zm1, t0, zp1, zp2, dtp)
+      if (k > 1) fzb = hsimt_fz(i, j, k - 1, nz, zm2, zm1, t0, zp1, dtp)
+      tpn(itr, ci, k) = real(real(tpn(itr, ci, k), rp) - dtpp * &
+           (hsimt_fx(i + 1, j, k, xm1, t0, xp1, xp2, west, east, nx, dtp) - &
+            hsimt_fx(i, j, k, xm2, xm1, t0, xp1, west, east, nx, dtp) + &
+            hsimt_fy(i, j + 1, k, ym1, t0, yp1, yp2, south, north, ny, dtp) - &
+            hsimt_fy(i, j, k, ym2, ym1, t0, yp1, south, north, ny, dtp) + &
+            fzt - fzb), pp)
+    enddo
+  end subroutine hsimt_col
+
   ! ------------------------------ lateral diffusion, one thread per (tracer, cell)
   DEVICE_ATTR
   subroutine t3dmix_point(itr, ci, i, j, k, nr, nn, dtl, ntr, nx, is, ie, js, je, nz, nslot, &
@@ -460,14 +501,16 @@ contains
 
   ! ------------------- vertical advection + implicit solve, one thread per (tracer, column)
   DEVICE_ATTR
-  subroutine column_col(itr, ci, i, j, ctr, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
+  subroutine column_col(itr, ci, i, j, ctr, vadv, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
                         tps, tpn, ncl, Hz_, We_, pm_, pn_, rmask_, stflx_, ghat_, fc_, cf_, wc_, sfo, psf_)
     ! The vertical flux divergence (vert_column_fused arithmetic, sliding
     ! window over k) feeds the Thomas forward sweep level by level, with
     ! the intermediate dc kept in place in tpn (slot nn); then the back
     ! substitution. tps = slot ts (the advected field, not written).
     ! ctr = 1: centred (predictor, and the corrector of VSCHEME_C4), 0:
-    ! upwind-weighted (U3 corrector). mir = 1:
+    ! upwind-weighted (U3 corrector). vadv = false: no explicit vertical flux (the
+    ! corrector of an HSIMT block, whose kernel applied it); the implicit solve
+    ! is unchanged (every level then takes the general branch, with the Hz(k+2) and We loads it does not use). mir = 1:
     ! tracer 1 receives salinity's surface flux and the KPP nonlocal term
     ! between the vertical advection and the solve. sfo = 1: every other
     ! tracer receives its surface flux psf_(itr, ci) (CDR_LITE; 0 for most
@@ -478,6 +521,7 @@ contains
     ! operands in the same order). The next level's tpn value is loaded
     ! before this level's store.
     integer(ip), intent(in) :: itr, ci, i, j, ctr, ntr, is, ie, js, je, nz, nts, isl, mir, ncl
+    logical, intent(in) :: vadv
     real(rp), intent(in) :: dtp
     real(pp), intent(in) :: tps(ntr, 0:ncl, nz)
     real(pp), intent(inout) :: tpn(ntr, 0:ncl, nz)
@@ -516,7 +560,7 @@ contains
     tnk = real(tpn(itr, ci, 1), rp)
     ! ---- bottom to surface: vertical fluxes and forward elimination
     do k = 1, nz
-      if (k >= 2 .and. k <= nz - 2) then
+      if (vadv .and. k >= 2 .and. k <= nz - 2) then
         ! interior level: the general branch of every test below
         Hz_kp2 = Hz_(i, j, k + 2)
         w = We_(i, j, k)
@@ -563,7 +607,7 @@ contains
         w = We_(i, j, k)
       endif
       fck = fc_(i, j, k)
-      if (k < nz) then
+      if (k < nz .and. vadv) then
         if (at_surface) then
           t_kp2 = t_kp1
         else
@@ -695,6 +739,27 @@ contains
                  umask_, vmask_, rmask_, lc)
   end subroutine up3_kernel
 
+  attributes(global) launch_bounds(128, 2) subroutine hsimt_kernel(nwet, nlev, wet_i, wet_j, dtp, ntr, nx, ny, nz, &
+                                           west, east, south, north, tps, tpn, nbt_, ncl)
+    ! block (ntr, cells), grid (cells, level blocks of nlev), as up3_kernel. (128, 2): the face functions are not
+    ! inlined and need about 200 registers; a smaller register limit fails at link time.
+    integer(ip), value :: nwet, nlev, ntr, nx, ny, nz, west, east, south, north, ncl
+    real(rp), value :: dtp
+    integer(ip), device, intent(in) :: wet_i(*), wet_j(*)
+    integer(ip), device, intent(in) :: nbt_(8, nwet)
+    real(pp), device, intent(in) :: tps(ntr, 0:ncl, nz)
+    real(pp), device, intent(inout) :: tpn(ntr, 0:ncl, nz)
+    integer(ip) :: cc, itr, i, j, k0, k1
+    cc = (blockIdx%x - 1) * blockDim%y + threadIdx%y
+    if (cc > nwet) return
+    itr = threadIdx%x
+    k0 = (blockIdx%y - 1) * nlev + 1
+    k1 = min(k0 + nlev - 1, nz)
+    i = wet_i(cc); j = wet_j(cc)
+    call hsimt_col(itr, cc, i, j, k0, k1, dtp, ntr, nx, ny, nz, west, east, south, north, &
+                   tps, tpn, nbt_, ncl, nwet)
+  end subroutine hsimt_kernel
+
   attributes(global) launch_bounds(128, 10) subroutine t3dmix_kernel(nel, nwet, nmx, mixc_, wet_i, wet_j, nr, nn, dtl, ntr, nx, ny, nz, is, ie, js, je, nslot, &
                                               tp_, nbt_, ncl, Hz_, pm_, pn_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_)
     integer(ip), value :: nel, nr, nn, ntr, nx, ny, nz, is, ie, js, je, nslot
@@ -718,10 +783,12 @@ contains
                       tp_, nbt_, ncl, nwet, Hz_, pm_, pn_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_)
   end subroutine t3dmix_kernel
 
-  attributes(global) launch_bounds(128, 7) subroutine column_kernel(nwet, wet_i, wet_j, ctr, dtp, ntr, nz, is, ie, js, je, nts, isl, mir, &
+  attributes(global) launch_bounds(128, 7) subroutine column_kernel(nwet, wet_i, wet_j, ctr, vadv, dtp, ntr, nz, &
+                                              is, ie, js, je, nts, isl, mir, &
                                               tps, tpn, ncl, Hz_, We_, pm_, pn_, rmask_, stflx_, ghat_, fc_, cf_, wc_, sfo, psf_)
     ! block (ntr, columns), grid (columns)
     integer(ip), value :: nwet, ctr, ntr, nz, is, ie, js, je, nts, isl, mir, ncl
+    logical, value :: vadv
     real(rp), value :: dtp
     integer(ip), device, intent(in) :: wet_i(*), wet_j(*)
     real(pp), device, intent(in) :: tps(ntr, 0:ncl, nz)
@@ -737,7 +804,7 @@ contains
     if (cc > nwet) return
     itr = threadIdx%x
     i = wet_i(cc); j = wet_j(cc)
-    call column_col(itr, cc, i, j, ctr, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
+    call column_col(itr, cc, i, j, ctr, vadv, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
                     tps, tpn, ncl, Hz_, We_, pm_, pn_, rmask_, stflx_, ghat_, fc_, cf_, wc_, sfo, psf_)
   end subroutine column_kernel
 #endif
@@ -794,6 +861,38 @@ contains
 #endif
   end subroutine passive_horiz_run
 
+  subroutine passive_hsimt_run(tp, ntr, ts, nn, dtp)
+    ! The corrector of an HSIMT block: the divergence of the HSIMT fluxes of slot ts (= nstp, time n) is
+    ! subtracted from slot nn (/= ts), which holds Hz(n)*tp(n) plus sources (hsimt_col). The explicit vertical flux
+    ! is part of it: passive_column_run then runs with vadv = .false.
+    integer(ip), intent(in) :: ntr, ts, nn
+    real(pp), WORK_ATTR intent(inout) :: tp(ntr, 0:ntpcol, decomp%nz, 3)
+    real(rp), intent(in) :: dtp
+    integer(ip) :: nx, ny, nz, west, east, south, north
+#ifdef USE_CUDA
+    integer(ip) :: ncb
+    type(dim3) :: grid, block
+#else
+    integer(ip) :: itr, c
+#endif
+    nx = decomp%nx; ny = decomp%ny; nz = decomp%nz
+    call open_edge_codes(west, east, south, north)
+    if (nwet <= 0) return
+#ifdef USE_CUDA
+    if (ntr > 128) error stop 'passive_hsimt_run: ntr > 128 (kernel block size)'
+    ncb = max(1_ip, 128_ip / ntr)
+    block = dim3(ntr, ncb, 1)
+    grid = dim3((nwet + ncb - 1) / ncb, (nz + HLEV - 1) / HLEV, 1)
+    call hsimt_kernel<<<grid, block>>>(nwet, HLEV, wet_i, wet_j, dtp, ntr, nx, ny, nz, &
+         west, east, south, north, tp(1, 0, 1, ts), tp(1, 0, 1, nn), tpnb, ntpcol)
+#else
+    do c = 1, nwet; do itr = 1, ntr
+      call hsimt_col(itr, c, wet_i(c), wet_j(c), 1_ip, nz, dtp, ntr, nx, ny, nz, west, east, south, north, &
+                     tp(1, 0, 1, ts), tp(1, 0, 1, nn), tpnb, ntpcol, nwet)
+    enddo; enddo
+#endif
+  end subroutine passive_hsimt_run
+
   subroutine passive_t3dmix_run(tp, ntr, nr, nn, dtl, tnu)
     ! tnu(ntr): each tracer's background tnu2 (passive_mod tnu2_tp).
     integer(ip), intent(in) :: ntr, nr, nn
@@ -822,14 +921,15 @@ contains
 #endif
   end subroutine passive_t3dmix_run
 
-  subroutine passive_column_run(tp, ntr, ts, nn, dtp, ctr, use_fwd, mirror, sflx_on, psf)
+  subroutine passive_column_run(tp, ntr, ts, nn, dtp, ctr, vadv, use_fwd, mirror, sflx_on, psf)
     ! Factorization, then one thread per (tracer, column); slot ts is read
     ! (the advected field), slot nn (/= ts) updated in place. sflx_on: add
-    ! the surface fluxes psf(itr, wet column) (the corrector's CDR_LITE).
+    ! the surface fluxes psf(itr, wet column) (the corrector's CDR_LITE). vadv: add the
+    ! explicit vertical flux (false after an HSIMT block's passive_hsimt_run).
     integer(ip), intent(in) :: ntr, ts, nn, ctr
     real(pp), WORK_ATTR intent(inout) :: tp(ntr, 0:ntpcol, decomp%nz, 3)
     real(rp), intent(in) :: dtp
-    logical, intent(in) :: use_fwd, mirror, sflx_on
+    logical, intent(in) :: vadv, use_fwd, mirror, sflx_on
     real(rp), WORK_ATTR contiguous, intent(in) :: psf(:,:)
     integer(ip) :: nz, mir, is, ie, js, je, nts, isl, sfo
 #ifdef USE_CUDA
@@ -851,12 +951,12 @@ contains
     ncb = max(1_ip, 128_ip / ntr)
     block = dim3(ntr, ncb, 1)
     grid = dim3((nwet + ncb - 1) / ncb, 1, 1)
-    call column_kernel<<<grid, block>>>(nwet, wet_i, wet_j, ctr, dtp, ntr, nz, is, ie, js, je, nts, isl, mir, &
+    call column_kernel<<<grid, block>>>(nwet, wet_i, wet_j, ctr, vadv, dtp, ntr, nz, is, ie, js, je, nts, isl, mir, &
          tp(1, 0, 1, ts), tp(1, 0, 1, nn), ntpcol, Hz, We, pm, pn, rmask, stflx, ghat, col_fc, col_cf, col_wc, &
          sfo, psf)
 #else
     do c = 1, nwet; do itr = 1, ntr
-      call column_col(itr, c, wet_i(c), wet_j(c), ctr, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
+      call column_col(itr, c, wet_i(c), wet_j(c), ctr, vadv, dtp, ntr, is, ie, js, je, nz, nts, isl, mir, &
                       tp(1, 0, 1, ts), tp(1, 0, 1, nn), ntpcol, Hz, We, pm, pn, rmask, stflx, ghat, col_fc, col_cf, col_wc, &
                       sfo, psf)
     enddo; enddo

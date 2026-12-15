@@ -534,12 +534,15 @@ v0.1.2-beta, bit for bit.
 - The optional group `&tracer_advection_settings` of UCLA ROMS
   (CWorthy-ocean/ucla-roms#568) is read, with its 8 keys, defaults and
   start-up checks, so one namelist runs on both models. The defaults, `'u3'`
-  and `'default'` run as before. `active_vertical` / `passive_vertical`
-  `'c4'` runs: thickness-aware C4 in the corrector as well as the predictor, with no
-  upwind diffusion. The other settings are not implemented yet and stop at
-  start-up naming the key: `active_horizontal` / `passive_horizontal` `'hsimt'`
-  or `'mpdata'`, and `passive_posdef_limit` or `posdef_report` = `.true.`.
-  `'spline'` stops because the GPU has no parabolic splines.
+  and `'default'` run as before. `active_vertical` / `passive_vertical` `'c4'`
+  runs: thickness-aware C4 in the corrector as well as the predictor, with no
+  upwind diffusion. `active_horizontal` / `passive_horizontal` `'hsimt'` runs: the
+  HSIMT scheme advects horizontally and vertically from the concentration at
+  time n (the implicit vertical solve still runs). The other settings are
+  not implemented yet and stop at start-up naming the key:
+  `passive_horizontal` `'mpdata'`, and `passive_posdef_limit` or
+  `posdef_report` = `.true.`. `'spline'` stops
+  because the GPU has no parabolic splines.
 
 ## Numerics
 

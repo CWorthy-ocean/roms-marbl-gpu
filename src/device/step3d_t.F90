@@ -1,5 +1,6 @@
 module step3d_t_mod
-  ! Tracer corrector: UP3 + thickness-aware U3 (or C4, as ts_vscheme says), then implicit Akt/Wi.
+  ! Tracer corrector: UP3 + thickness-aware U3 (or C4, as ts_vscheme says), or HSIMT (active_horizontal, horizontal and
+  ! vertical from t(n)), then implicit Akt/Wi.
   ! On entry t(:,:,:,nnew) is Hz(n)*t(n) stored by pre_step3d.
   use kinds
   use decomp_mod, only: decomp
@@ -15,6 +16,8 @@ module step3d_t_mod
   use passive_mod, only: ntp, passive_corrector
   use rivers_mod, only: river_on, rivers_ts, RIV_COR
   use cdr_src_mod, only: cdr_vol_on, cdr_apply_ts
+  use hsimt_mod, only: hsimt_prepare, cor_tracers_hsimt
+  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt
   implicit none
   private
   public :: step3d_t
@@ -24,7 +27,7 @@ contains
   subroutine step3d_t()
     integer(ip) :: i, j, k, itrc, iAkt, nx, ny, nz, n_new, lim
     real(rp) :: cff, dt_loc
-    logical :: fused
+    logical :: fused, hs_ts, hs_bgc, adv_done
 
     nx = decomp%nx
     ny = decomp%ny
@@ -34,20 +37,32 @@ contains
     if (nz > COL_KMAX) error stop 'step3d_t: nz exceeds COL_KMAX'
     ! Hz (set_depth) and Wi (omega) are current: no exchange.
 
+    ! The horizontal scheme of each block, decided here once per step (the passive block's goes to
+    ! passive_corrector). HSIMT advects all tracers of its block in one kernel from t(nstp); its explicit vertical
+    ! flux replaces the corrector's.
+    hs_ts = horiz_hsimt(ts_scheme)
+    hs_bgc = ntp > 0 .and. horiz_hsimt(bgc_scheme)
+    ! inverse explicit-transport thickness for the HSIMT blocks: once per step
+    if (hs_ts .or. hs_bgc) call hsimt_prepare(dt_loc)
     ! Advection of all tracers in one launch when it is safe (see
     ! fuse_tracers); forcing, the implicit solve and the OBC stay per tracer.
     fused = fuse_tracers(nrhs, n_new, n_new)
+    adv_done = fused .or. hs_ts
     lim = dry_lim(G_TRC)
-    if (fused) call cor_tracers_fused(nrhs, n_new, dt_loc)
+    if (hs_ts) then
+      call cor_tracers_hsimt(nstp, n_new, dt_loc)
+    elseif (fused) then
+      call cor_tracers_fused(nrhs, n_new, dt_loc)
+    endif
     ! River faces: their flux was masked by the advection; add it before the
     ! forcing and the implicit solve (all tracers here, per tracer below).
-    if (fused .and. river_on) call rivers_ts(RIV_COR, n_new, dt_loc, 1_ip, nt)
-    ! CDR volume releases carry T and S (after the fused advection; the CPU
+    if (adv_done .and. river_on) call rivers_ts(RIV_COR, n_new, dt_loc, 1_ip, nt)
+    ! CDR volume releases carry T and S (after the fused or HSIMT advection; the CPU
     ! adds them between its horizontal and vertical passes, which differ
-    ! only in rounding as the vertical pass reads slot nrhs)
-    if (fused .and. cdr_vol_on) call cdr_apply_ts(n_new, dt_loc, 1_ip, int(nt, ip))
+    ! only in rounding as the vertical pass reads slot nrhs; HSIMT's reads nstp)
+    if (adv_done .and. cdr_vol_on) call cdr_apply_ts(n_new, dt_loc, 1_ip, int(nt, ip))
     do itrc = 1, nt
-      if (.not. fused) then
+      if (.not. adv_done) then
       if (itrc == itemp) call dump_cor_col('cor in', 1)
       call horiz_up3_fluxes(nrhs, itrc)
       if (itrc == itemp) call dump_horiz_flux_probe('step3d_t', dt_loc)
@@ -147,7 +162,7 @@ contains
       ! no exchange here: MARBL and t3dmix read t(nnew) at the point only
       ! (t3dmix's stencil is slot nrhs) and rho_eos(nnew) exchanges it
     enddo
-    if (ntp > 0) call passive_corrector(dt_loc)
+    if (ntp > 0) call passive_corrector(dt_loc, hs_bgc)
   end subroutine step3d_t
 
   subroutine dump_cor_col(tag, stage)

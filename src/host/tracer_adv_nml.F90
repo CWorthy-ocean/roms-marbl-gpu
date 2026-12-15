@@ -7,11 +7,13 @@ module tracer_adv_nml
   ! uniform, so the GPU keeps one scheme code and one vertical code per block (ts = active: temperature and
   ! salinity; bgc = passive: every other tracer, MARBL, generic and CDR_LITE) as a deliberate simplification.
   !
-  ! The horizontal schemes and the positivity limiter are not implemented yet: every such setting stops at start-up
-  ! (not_implemented_yet), one statement per key. The GPU has no parabolic splines, so a 'spline' vertical scheme
+  ! HSIMT runs (hsimt_mod). MPDATA, the positivity limiter and its outputs are not implemented yet: every such
+  ! setting stops at start-up (not_implemented_yet), one statement per key (active_horizontal = 'mpdata' is stopped
+  ! earlier by resolve_block, on both models). The GPU has no parabolic splines, so a 'spline' vertical scheme
   ! stops for good.
-  ! ucla-roms also stops hsimt, mpdata and passive_posdef_limit with adv_isoneutral and diag_trc: the GPU stops on
-  ! both already (case_io read_numerics_settings, cpu_only_groups), so only do_upscale is checked here.
+  ! ucla-roms also stops hsimt, mpdata and passive_posdef_limit with adv_isoneutral, diag_trc and do_upscale: the
+  ! GPU stops on adv_isoneutral and diag_trc already (case_io read_numerics_settings, cpu_only_groups), so only
+  ! do_upscale is checked here (HSIMT with upscaling stops).
   use kinds
   use nml_util, only: nml_stop, nml_not_gpu
   use tracer_adv_codes, only: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4, &
@@ -78,8 +80,7 @@ contains
 
   subroutine not_implemented_yet()
     ! Settings whose scheme is not on the GPU yet. One statement per key; a later stage removes its own.
-    call yet('active_horizontal', ts_scheme /= SCHEME_DEFAULT, "'"//trim(active_horizontal)//"'")
-    call yet('passive_horizontal', bgc_scheme /= SCHEME_DEFAULT, "'"//trim(passive_horizontal)//"'")
+    call yet('passive_horizontal', bgc_scheme == SCHEME_MPDATA, "'"//trim(passive_horizontal)//"'")
     call yet('passive_posdef_limit', passive_posdef_limit, '.true.')
     call yet('posdef_report', posdef_report, '.true.')
   end subroutine not_implemented_yet

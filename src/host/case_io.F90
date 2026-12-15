@@ -14,6 +14,8 @@ module case_io
   use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
   use cpu_only_groups, only: read_cpu_only_groups
   use tracer_adv_nml, only: read_tracer_adv_namelist
+  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt
+  use hsimt_mod, only: hsimt_init
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
   use cdr_io, only: read_cdr_namelist, init_cdr, set_cdr_pred
@@ -823,6 +825,9 @@ contains
 
     call read_namelist(nml_path)
     call alloc_state(nt)
+    ! inverse explicit-transport thickness of the HSIMT blocks: allocated once, only if a block uses it (the passive
+    ! count is not final here: MARBL and generic tracers are added later, so the bgc block is not gated on ntp)
+    if (horiz_hsimt(ts_scheme) .or. horiz_hsimt(bgc_scheme)) call hsimt_init()
     call init_pflx()                    ! calc_pflx: running means (restart fields) and fluxes
     call init_sponge_tune()             ! apply_sponge_tune: boundary tuning coefficients (0 until read)
     call init_spn_arrays()              ! apply_sponge_tune: fluxes and averages for the _spn output

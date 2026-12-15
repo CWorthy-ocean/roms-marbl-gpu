@@ -18,7 +18,7 @@ module passive_mod
   use gpu_state
   use formulas
   use time_state
-  use passive_column_mod, only: passive_column_run, passive_horiz_run, passive_t3dmix_run
+  use passive_column_mod, only: passive_column_run, passive_horiz_run, passive_hsimt_run, passive_t3dmix_run
   use halo_mod, only: halo_fill_3d_tp, halo_tp_start, halo_tp_mid, halo_tp_finish, tp_overlap_on
   use pflx_mod, only: apply_sponge_tune, ub_w, ub_e, ub_s, ub_n
   use rivers_mod, only: river_on, rivers_tp, RIV_PRE, RIV_COR
@@ -304,20 +304,31 @@ contains
     call passive_horiz_run(tp, ntp, 1_ip, nrhs, n_stp, n_new, indx, cf_stp, cf_bak, dtau)
     if (river_on) call rivers_tp(tp, ntp, RIV_PRE, n_new, dtau)   ! river faces, before the column pass
     ! no surface fluxes in the predictor (the CPU's pre_step3d has none)
-    call passive_column_run(tp, ntp, nrhs, n_new, dtau, 1_ip, .true., passive_mirror, .false., cdrl_psf)
+    call passive_column_run(tp, ntp, nrhs, n_new, dtau, 1_ip, vadv=.true., use_fwd=.true., mirror=passive_mirror, &
+                            sflx_on=.false., psf=cdrl_psf)
   end subroutine passive_predictor
 
   ! --------------------------------------------------------- corrector
-  subroutine passive_corrector(dt_in)
+  subroutine passive_corrector(dt_in, hs)
     ! Called from step3d_t after the T/S corrector: UP3 horizontal from
     ! slot nrhs (= 3), U3 or C4 (bgc_vscheme) vertical + (mirror: salinity
     ! forcing; CDR_LITE: surface fluxes) + implicit solve, open boundaries.
+    ! hs (decided by step3d_t): the block advects with HSIMT. The horizontal and
+    ! the explicit vertical advection are then one HSIMT pass from slot nstp
+    ! (time n; ohz was prepared by step3d_t), and the column pass only forces
+    ! and solves. The slot-3 exchange below is not used by that pass (only by
+    ! t3dmix): no change in this stage.
     real(rp), intent(in) :: dt_in
+    logical, intent(in) :: hs
     if (ntp <= 0) return
     ! slot nrhs (= 3): exchange started by pre_step3d after the predictor's
     ! boundary update, completed here
     call halo_tp_finish(tp, ntp)
-    call passive_horiz_run(tp, ntp, 2_ip, nrhs, nnew, nnew, nnew, 0.0_rp, 0.0_rp, dt_in)
+    if (hs) then
+      call passive_hsimt_run(tp, ntp, nstp, nnew, dt_in)
+    else
+      call passive_horiz_run(tp, ntp, 2_ip, nrhs, nnew, nnew, nnew, 0.0_rp, 0.0_rp, dt_in)
+    endif
     if (river_on) call rivers_tp(tp, ntp, RIV_COR, nnew, dt_in)
     ! CDR releases: the CPU adds them in the corrector after the horizontal
     ! advection (and the river flux it contains), before the vertical pass
@@ -325,8 +336,9 @@ contains
     ! CDR_LITE DIC tracers and the CFLX_CORR restoring of DIC/ALK: surface
     ! flux (cdr_lite_io and frc_io, set at n+1/2) on the top layer after
     ! the vertical advection
-    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), .false., &
-                            passive_mirror, cdrl_on .or. psf_cflx, cdrl_psf)
+    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), &
+                            vadv=.not. hs, use_fwd=.false., mirror=passive_mirror, &
+                            sflx_on=cdrl_on .or. psf_cflx, psf=cdrl_psf)
     call passive_t3dbc()
     ! No exchange of slot nnew here: MARBL and t3dmix read it at the point
     ! only (t3dmix's stencil is slot nrhs) and passive_t3dmix exchanges it.
