@@ -24,6 +24,7 @@ module passive_mod
   use rivers_mod, only: river_on, rivers_tp, RIV_PRE, RIV_COR
   use cdr_src_mod, only: cdr_on, cdr_apply_tp
   use cdr_lite_mod, only: cdrl_on, cdrl_psf, psf_cflx
+  use tracer_adv_codes, only: bgc_vscheme, vert_centered
 #ifdef USE_CUDA
   use arch_mod, only: work_stream
 #endif
@@ -309,8 +310,8 @@ contains
   ! --------------------------------------------------------- corrector
   subroutine passive_corrector(dt_in)
     ! Called from step3d_t after the T/S corrector: UP3 horizontal from
-    ! slot nrhs (= 3), U3 vertical + (mirror: salinity forcing; CDR_LITE:
-    ! surface fluxes) + implicit solve, open boundaries.
+    ! slot nrhs (= 3), U3 or C4 (bgc_vscheme) vertical + (mirror: salinity
+    ! forcing; CDR_LITE: surface fluxes) + implicit solve, open boundaries.
     real(rp), intent(in) :: dt_in
     if (ntp <= 0) return
     ! slot nrhs (= 3): exchange started by pre_step3d after the predictor's
@@ -324,8 +325,8 @@ contains
     ! CDR_LITE DIC tracers and the CFLX_CORR restoring of DIC/ALK: surface
     ! flux (cdr_lite_io and frc_io, set at n+1/2) on the top layer after
     ! the vertical advection
-    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, 0_ip, .false., passive_mirror, cdrl_on .or. psf_cflx, &
-                            cdrl_psf)
+    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), .false., &
+                            passive_mirror, cdrl_on .or. psf_cflx, cdrl_psf)
     call passive_t3dbc()
     ! No exchange of slot nnew here: MARBL and t3dmix read it at the point
     ! only (t3dmix's stencil is slot nrhs) and passive_t3dmix exchanges it.

@@ -1,5 +1,5 @@
 module step3d_t_mod
-  ! Tracer corrector: UP3 + thickness-aware U3, then implicit Akt/Wi.
+  ! Tracer corrector: UP3 + thickness-aware U3 (or C4, as ts_vscheme says), then implicit Akt/Wi.
   ! On entry t(:,:,:,nnew) is Hz(n)*t(n) stored by pre_step3d.
   use kinds
   use decomp_mod, only: decomp
@@ -8,7 +8,7 @@ module step3d_t_mod
   use halo_mod
   use arch_mod, only: sync_arch
   use column_solve, only: implicit_tracer_columns, implicit_tracer_columns_frc
-  use advect, only: horiz_up3_fluxes, vert_u3_fluxes, dump_horiz_flux_probe, &
+  use advect, only: horiz_up3_fluxes, vert_corrector_fluxes, dump_horiz_flux_probe, &
                     fuse_tracers, cor_tracers_fused
   use obc, only: t3dbc
   use pre_step3d_mod, only: ncol_probe, icol_probe, jcol_probe
@@ -65,7 +65,7 @@ contains
       if (itrc == itemp) call dump_cor_col('cor horiz', 2)
       if (cdr_vol_on) call cdr_apply_ts(n_new, dt_loc, int(itrc, ip), int(itrc, ip))
 
-      call vert_u3_fluxes(nrhs, itrc)
+      call vert_corrector_fluxes(nrhs, itrc)
 #ifdef USE_CUDA
       !$cuf kernel do(2) <<<*,*>>>
 #endif

@@ -7,24 +7,23 @@ module tracer_adv_nml
   ! uniform, so the GPU keeps one scheme code and one vertical code per block (ts: temperature and salinity; bgc:
   ! every passive tracer, MARBL, generic and CDR_LITE) as a deliberate simplification.
   !
-  ! The schemes are not implemented yet: every non-default setting stops at start-up (not_implemented_yet), one
-  ! statement per key. The GPU has no parabolic splines, so a 'spline' vertical scheme stops for good.
+  ! The horizontal schemes and the positivity limiter are not implemented yet: every such setting stops at start-up
+  ! (not_implemented_yet), one statement per key. The GPU has no parabolic splines, so a 'spline' vertical scheme
+  ! stops for good.
   ! ucla-roms also stops hsimt, mpdata and bgc_posdef_limit with adv_isoneutral and diag_trc: the GPU stops on both
   ! already (case_io read_numerics_settings, cpu_only_groups), so only do_upscale is checked here.
   use kinds
   use nml_util, only: nml_stop, nml_not_gpu
+  use tracer_adv_codes, only: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4, &
+                              ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme
   use comm_mod, only: comm_rank
   implicit none
   private
   public :: read_tracer_adv_namelist, init_posdef_output_tracers
-  public :: ts_scheme, ts_vscheme, bgc_scheme, bgc_vscheme
   public :: bgc_posdef_limit, mpdata_iters, mpdata_plain, posdef_report, posdef_output_3d, wimp_output_3d
   public :: output_period_posdef, nrpf_posdef, posdef_out_sel, npd
-  public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4
-
-  ! Scheme codes (the CPU's SCHEME_* and VSCHEME_*; the GPU has no VSCHEME_SPLINE)
-  integer(ip), parameter :: SCHEME_DEFAULT = 0, SCHEME_MPDATA = 1, SCHEME_HSIMT = 2
-  integer(ip), parameter :: VSCHEME_U3 = 0, VSCHEME_C4 = 1
+  ! The scheme codes and the resolved scheme of each block live in tracer_adv_codes (this module is their only
+  ! writer).
 
   integer, parameter :: max_listed = 200
   character(len=*), parameter :: group = 'TRACER_ADVECTION_SETTINGS'
@@ -47,10 +46,6 @@ module tracer_adv_nml
        mpdata_iters, mpdata_plain, posdef_report, posdef_output_3d, output_period_posdef, nrpf_posdef, &
        posdef_output_tracers, wimp_output_3d
 
-  ! Resolved settings that later stages read: the horizontal scheme (SCHEME_*) and the vertical scheme (VSCHEME_*)
-  ! of the temperature-salinity block and of the BGC and passive block
-  integer(ip) :: ts_scheme = SCHEME_DEFAULT, ts_vscheme = VSCHEME_U3
-  integer(ip) :: bgc_scheme = SCHEME_DEFAULT, bgc_vscheme = VSCHEME_U3
   ! posdef_output_3d: output tracers, as flags over the passive tracers 1:ntp, and their number
   logical, allocatable :: posdef_out_sel(:)
   integer(ip) :: npd = 0
@@ -91,7 +86,8 @@ contains
     call not_implemented_yet()
 
     changed = ts_scheme /= SCHEME_DEFAULT .or. bgc_scheme /= SCHEME_DEFAULT .or. ts_vscheme /= VSCHEME_U3 .or. &
-              bgc_vscheme /= VSCHEME_U3 .or. bgc_posdef_limit .or. posdef_report .or. posdef_output_3d .or. wimp_output_3d
+              bgc_vscheme /= VSCHEME_U3 .or. bgc_posdef_limit .or. posdef_report .or. posdef_output_3d .or. &
+              wimp_output_3d
     if (changed .and. comm_rank() == 0) call describe_settings()
   end subroutine read_tracer_adv_namelist
 
@@ -99,8 +95,6 @@ contains
     ! Settings whose scheme is not on the GPU yet. One statement per key; a later stage removes its own.
     call yet('ts_horizontal', ts_scheme /= SCHEME_DEFAULT, "'"//trim(ts_horizontal)//"'")
     call yet('bgc_horizontal', bgc_scheme /= SCHEME_DEFAULT, "'"//trim(bgc_horizontal)//"'")
-    call yet('ts_vertical', ts_vscheme /= VSCHEME_U3, "'"//trim(ts_vertical)//"'")
-    call yet('bgc_vertical', bgc_vscheme /= VSCHEME_U3, "'"//trim(bgc_vertical)//"'")
     call yet('bgc_posdef_limit', bgc_posdef_limit, '.true.')
     call yet('posdef_report', posdef_report, '.true.')
     call yet('posdef_output_3d', posdef_output_3d, '.true.')
