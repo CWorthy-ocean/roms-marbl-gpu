@@ -138,6 +138,54 @@
 #   - &horizontal_mixing_settings gamma2 /= 1 stops unless the grid is doubly periodic
 #     (UCLA ROMS uses gamma2 at closed walls only).
 #
+# &tracer_advection_settings (UCLA ROMS #568; optional, absent = defaults): read with the 8 keys, defaults and
+# start-up checks of UCLA ROMS (src/host/tracer_adv_nml.F90). 'u3', 'default', active_vertical or passive_vertical
+# 'c4', and active_horizontal or passive_horizontal 'hsimt' run (HSIMT advects horizontally and vertically from the
+# concentration at n, with the explicit transports; the implicit vertical solve still runs), and
+# passive_posdef_limit and posdef_report run (the positivity-only limiter of every passive tracer, advection and
+# lateral diffusion, and its daily report with the CPU's lines; T and S are never limited), and
+# passive_horizontal 'mpdata' with mpdata_iters and mpdata_plain (MPDATA for the passive tracers, below;
+# active_horizontal 'mpdata' stops on both models). passive_posdef_limit or passive_horizontal 'mpdata' with
+# CDR_LITE tracers (nt_cdr_oae + nt_cdr_dor > 0, which are signed) stops at start-up with the CPU's text.
+# 'spline' as a vertical scheme stops for good (the GPU has no parabolic splines). The CPU's other stops
+# (adv_isoneutral and diag_trc with the new schemes) are already stops of the GPU. One deliberate difference
+# in HSIMT: the CPU divides by the explicit-transport thickness hzx = Hz + dt*pm*pn*(Wi(k) - Wi(k-1)) without a
+# guard; the GPU uses 1/max(hzx, 1e-30), identical wherever hzx > 1e-30 (all wet points) and finite on a land or
+# halo cell with a zero thickness. River faces carry the river flux as in the default scheme (added after the
+# advection rather than overwriting the face flux: rounding-level differences).
+#
+# passive_horizontal 'mpdata' runs the CPU's passive-tracer MPDATA (donor-cell step, then mpdata_iters antidiffusive
+# passes with the third-order terms and the beta limit; mpdata_plain drops the terms and the limit), with or
+# without passive_posdef_limit (the limiter then works on the stored total face fluxes, as the CPU's does). Deliberate
+# differences: river input enters the intermediate concentration as a separate addition (rounding-level
+# differences from the CPU's single expression) and, as in HSIMT, is added after the update and never limited;
+# the Courant numbers use 1/max(hzx, 1e-30), the other hzx terms none; the antidiffusive velocities are exchanged
+# one component at a time (three exchanges per extra pass; the CPU sends them in one call), the concentration
+# once per pass. MPDATA needs 7 (plain, mpdata_iters 1), 9 (not plain, 1), 11 (plain, 2 or more) or 13 (not plain,
+# 2 or more) tracer-sized double arrays per GPU, plus the limiter's R array with passive_posdef_limit: on MiniPac
+# (512x432x100, 32 MARBL tracers, 2x2 GPUs) up to about 1.4 GB each on the wettest tile, so up to 9.6 / 12.3 /
+# 15.1 / 17.8 GB. They are managed memory: more than the
+# device holds pages and slows the run, it does not fail. The start-up print gives the largest over the ranks.
+# More than 128 tracers stop at start-up (mpdata_init). Step cost on more than one node: unverified at scale.
+#
+# passive_posdef_limit runs: every passive tracer (T and S never) has its advection (UP3 + U3/C4, or HSIMT) and
+# lateral diffusion (tnu2, sponge) fluxes scaled by the factor R of the donor cell, so they cannot take a cell
+# below zero; posdef_report prints the CPU's daily lines (its diffusion lines appear when a tracer has a nonzero
+# tnu2 or v_sponge_trc, as the CPU's diff_on), with the tracer names the CPU prints (the same as the GPU's).
+# Deliberate differences from the CPU:
+#   - The advection face fluxes are stored as on the CPU (three tracer-sized double arrays, allocated only
+#     without MPDATA, which stores its own) and are the unlimited path's faces, so the result is the CPU's up
+#     to the rounding of the sums. Unlike the CPU, the limited advection update and the implicit vertical solve
+#     are two passes, as for HSIMT, and lateral diffusion stores nothing: each of its two kernels forms the
+#     faces of its cell, with identical values.
+#   - River faces are added after the limited update and are never limited. For inflow this equals the CPU
+#     (land donor, R = 1; the content C excludes the river). A river face carrying outflow (negative
+#     discharge) is counted in Q and scaled on the CPU and not on the GPU.
+#   - The CDR releases are in C, as on the CPU.
+#   - The report's counts are exact integers (a cell sitting at the Q <= C threshold within rounding can fall
+#     on the other side of it: counts can differ by a cell or two); the withheld content is summed with
+#     atomics (rounding).
+#
 # &surf_frc_settings check_bulk_frc_units = .true. (after v0.1.3-beta;
 # before, ignored): as UCLA ROMS, with bulk forcing, after the first step's
 # fluxes the units attribute of qair must be 'kg/kg' and of rain 'cm/day'
