@@ -41,18 +41,18 @@ ROMS_GPU_VERSION ?= $(shell git -C $(CURDIR) describe --tags --always --dirty 2>
 VERSION_DEF = -DROMS_GPU_VERSION=\"$(ROMS_GPU_VERSION)\"
 
 SRC_SHARED = src/shared/kinds.F90 src/shared/decomp.F90 src/shared/tile_balance.F90 src/shared/arch.F90 \
-             src/shared/comm.F90 src/shared/formulas.F90 src/shared/time_state.F90 \
+             src/shared/comm.F90 src/shared/tracer_adv_codes.F90 src/shared/formulas.F90 src/shared/time_state.F90 \
              src/shared/run_timers.F90
 SRC_DEV    = src/device/implicit_fs_mgk.F90 src/device/gpu_state.F90 src/device/column_solve.F90 src/device/halo.F90 src/device/pflx.F90 src/device/rivers.F90 src/device/cdr_src.F90 src/device/cdr_lite.F90 src/device/carb_sens.F90 \
              src/device/geom.F90 src/device/obc.F90 src/device/step2d.F90 src/device/prsgrd.F90 \
-             src/device/advect.F90 src/device/rho_eos.F90 src/device/uv_rhs.F90 \
-             src/device/passive_column.F90 src/device/passive.F90 \
+             src/device/advect.F90 src/device/hsimt.F90 src/device/mpdata.F90 src/device/rho_eos.F90 src/device/uv_rhs.F90 \
+             src/device/passive_column.F90 src/device/passive_limit.F90 src/device/passive.F90 \
              src/device/pre_step3d.F90 src/device/step3d_uv.F90 src/device/visc3d.F90 \
              src/device/step3d_t.F90 src/device/t3dmix.F90 src/device/lmd.F90 \
              src/device/bulk_coare.F90 src/device/wvlcty.F90 \
              src/device/implicit_fs_chol.F90 src/device/implicit_fs_host.F90 src/device/implicit_fs_ipc.F90 src/device/implicit_fs_data.F90 src/device/implicit_fs_mgg.F90 src/device/implicit_fs_mg.F90 src/device/implicit_fs.F90
 SRC_HOST   = src/host/step_driver.F90 src/host/namelist_text.F90 src/host/namelist_scan.F90
-SRC_IO     = src/host/nc_io.F90 src/host/nml_util.F90 src/host/cpu_only_groups.F90 src/host/host_buf.F90 src/host/par_read.F90 src/host/frc_io.F90 \
+SRC_IO     = src/host/nc_io.F90 src/host/nml_util.F90 src/host/cpu_only_groups.F90 src/host/tracer_adv_nml.F90 src/host/host_buf.F90 src/host/par_read.F90 src/host/frc_io.F90 \
              src/host/river_io.F90 src/host/cdr_io.F90 src/host/cdr_lite_io.F90 src/host/bry_io.F90 src/host/tide_io.F90 src/host/io_server.F90 src/host/sponge_io.F90 src/host/marbl_step.F90 src/host/his_io.F90 src/host/cdr_lite_out.F90 src/host/random_out.F90 src/host/cdr_gas_out.F90 src/host/cdr_out.F90 src/host/upscale_out.F90 src/host/avg_out.F90 src/host/bgc_out.F90 src/host/extract_out.F90 src/host/sponge_out.F90 \
              src/host/case_io.F90
 MODDIR     = build

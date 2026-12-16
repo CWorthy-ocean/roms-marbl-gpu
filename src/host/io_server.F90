@@ -106,8 +106,9 @@ module io_server
   ! into one global array and written once at full extent (no tile waits
   ! behind another tile's write, no partial-chunk rewrites). Several record
   ! slots so records can arrive while earlier ones are being written. A step
-  ! where every output falls due (restart, averages, _bgc, _bgc_avg, _bgc_dia,
-  ! _bgc_dia_avg, _cdrtrc, _cdrgas average and end bracket: nine records) must fit: with several
+  ! where every output falls due (his, rst, avg, rnd, bgc, bgc_avg, bgc_dia,
+  ! bgc_dia_avg, cdrtrc, cdrgas, cdr: eleven records, and the _cdrgas end
+  ! bracket after the loop: twelve, all NSLOT slots) must fit: with several
   ! writers an overrun stops the run. A slot's buffers grow to the largest
   ! record it has held, so idle slots cost little.
   integer, parameter :: NSLOT = 12                 ! records assembled at once (per-tile buffers)
@@ -884,7 +885,7 @@ contains
     hcap8 = max(hcap8, cap_record, 1)
     dcap8 = max(dcap8, cap_field, 1)
     write(*,'(a,f6.2,a)') 'io: double-precision staging ', 2.0 * real(hcap8) * 8.0 / 2.0**30, &
-         ' GB host (pageable, allocated at the first restart write)'
+         ' GB host (pageable, allocated at the first double-precision record)'
   end subroutine io_init8
 
   subroutine ensure_stage8()
