@@ -13,6 +13,7 @@ module case_io
   use frc_io, only: read_forcing_namelist, init_forcing, set_forces, close_frc_cache, init_cflx_corr
   use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
   use cpu_only_groups, only: read_cpu_only_groups
+  use tracer_adv_nml, only: read_tracer_adv_namelist
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
   use cdr_io, only: read_cdr_namelist, init_cdr, set_cdr_pred
@@ -21,7 +22,7 @@ module case_io
   use random_out, only: read_random_namelist, set_random_output_root, init_random_output
   use cdr_gas_out, only: read_cdr_gas_output_namelist, set_cdr_gas_output_root, init_cdr_gas_output
   use cdr_out, only: read_cdr_output_namelist, set_cdr_output_root, init_cdr_output
-  use upscale_out, only: read_upscale_namelist, set_upscale_root, init_upscale_output
+  use upscale_out, only: do_upscale, read_upscale_namelist, set_upscale_root, init_upscale_output
   use implicit_fs_gpu, only: fs_read_namelist
   use his_io, only: read_output_namelist, set_reference_date, set_output_root, init_output
   use avg_out, only: read_avg_namelist, set_avg_root, init_avg_output
@@ -278,6 +279,7 @@ contains
     call read_upscale_namelist(unit)
     call fs_read_namelist(unit)           ! &implicit_fs: implicit free surface when fs_mode = 'implicit'
     call read_cpu_only_groups(unit)       ! groups of UCLA ROMS features the GPU model does not have
+    call read_tracer_adv_namelist(unit, do_upscale)   ! &tracer_advection_settings (after numerics, upscale)
     if (ndtfast_in == nml_unset_int) then ! as the CPU (check_ndtfast): the implicit free surface does not use it
       if (.not. fs_on) then
         write(*,'(a)') "ERROR: TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)"
@@ -814,7 +816,7 @@ contains
     character(len=*), intent(in) :: nml_path
     integer :: ncid, xi_rho, eta_rho, xi_u, eta_v, s_rho
     integer :: i0, j0, nxi, neta
-    integer(ip) :: k
+    integer(ip) :: k, m_trc
     logical :: had_f, had_lat, passive_bg
     real(rp), parameter :: deg2rad = 3.14159265358979323846_rp / 180.0_rp
     real(rp), parameter :: omega_earth = 4.0_rp * 3.14159265358979323846_rp / (23.9344699_rp * 3600.0_rp)

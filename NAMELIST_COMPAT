@@ -138,6 +138,13 @@
 #   - &horizontal_mixing_settings gamma2 /= 1 stops unless the grid is doubly periodic
 #     (UCLA ROMS uses gamma2 at closed walls only).
 #
+# &tracer_advection_settings (UCLA ROMS #568; optional, absent = defaults): read with the 8 keys, defaults and
+# start-up checks of UCLA ROMS (src/host/tracer_adv_nml.F90). 'u3', 'default' and active_vertical or
+# passive_vertical 'c4' run. The other settings are not implemented yet and stop at start-up naming the key:
+# active_horizontal or passive_horizontal 'hsimt' or 'mpdata', and passive_posdef_limit or posdef_report =
+# .true. 'spline' as a vertical scheme stops for good (the GPU has no parabolic splines). The CPU's other
+# stops (adv_isoneutral and diag_trc with the new schemes) are already stops of the GPU.
+#
 # &surf_frc_settings check_bulk_frc_units = .true. (after v0.1.3-beta;
 # before, ignored): as UCLA ROMS, with bulk forcing, after the first step's
 # fluxes the units attribute of qair must be 'kg/kg' and of rain 'cm/day'

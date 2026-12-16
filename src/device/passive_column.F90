@@ -466,7 +466,8 @@ contains
     ! window over k) feeds the Thomas forward sweep level by level, with
     ! the intermediate dc kept in place in tpn (slot nn); then the back
     ! substitution. tps = slot ts (the advected field, not written).
-    ! ctr = 1: centred (predictor), 0: upwind-weighted (corrector). mir = 1:
+    ! ctr = 1: centred (predictor, and the corrector of VSCHEME_C4), 0:
+    ! upwind-weighted (U3 corrector). mir = 1:
     ! tracer 1 receives salinity's surface flux and the KPP nonlocal term
     ! between the vertical advection and the solve. sfo = 1: every other
     ! tracer receives its surface flux psf_(itr, ci) (CDR_LITE; 0 for most
