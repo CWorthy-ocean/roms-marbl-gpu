@@ -543,14 +543,19 @@ v0.1.2-beta, bit for bit.
   diffusion fluxes of every passive tracer so that they cannot take a cell
   below zero (conservative; an already-negative cell keeps its value;
   sources and river faces are not limited; T and S are never limited), and
-  `posdef_report` prints its daily report. Instead of storing three
-  tracer-sized face-flux arrays (about 4 GB per GPU on MiniPac 2x2), each
-  of two kernels forms every face from both of its cells (4 evaluations of
-  each face against 2 in the unlimited path), and the river faces are
-  added after the limited update; it needs one extra tracer-sized double
-  array. `passive_horizontal` `'mpdata'` runs MPDATA for the passive tracers
-  (`mpdata_iters`, `mpdata_plain`; also with the limiter, which then uses the
-  stored total face fluxes of MPDATA): the fluxes are stored once per face
+  `posdef_report` prints its daily report. The face fluxes are stored once
+  per face, in three tracer-sized double arrays (24 bytes x tracers x
+  levels x the tile's wet columns plus its halo columns: about 4 GB per
+  GPU on MiniPac 2x2, allocated only without MPDATA; the start-up print
+  gives the largest over the ranks), and the limiter's factor R needs one
+  more tracer-sized double array; this memory is what makes the limiter
+  cheap (see the step costs below), and like MPDATA's it is managed memory
+  (more than the device holds pages and slows the run, it does not fail).
+  The river faces are added after the limited update. Lateral diffusion
+  forms its faces from both of their cells in two kernels (about 5 ms of
+  the step on MiniPac). `passive_horizontal` `'mpdata'` runs MPDATA for the
+  passive tracers (`mpdata_iters`, `mpdata_plain`; also with the limiter,
+  which then uses the stored total face fluxes of MPDATA): the fluxes are stored once per face
   and shared by the update and the limiter, the river input is added to the
   intermediate concentration separately (rounding-level differences) and
   after the update to the result. It needs 7, 9, 11 or 13 tracer-sized
@@ -565,10 +570,12 @@ v0.1.2-beta, bit for bit.
   (2x2 GPUs, 1 node, 32 MARBL tracers, median steady step; A B B A): the
   defaults 66.5 ms, as before the group was added (rivers included);
   `passive_horizontal` `'hsimt'` 111.5 ms, `'hsimt'` for both blocks 115.1 ms,
-  `passive_posdef_limit` 205.1 ms (`posdef_report` adds 0.9 ms), `'mpdata'`
+  `passive_posdef_limit` 125.3 ms, `'mpdata'`
   164.8 ms, with the limiter 178.2 ms, with `mpdata_iters` 2 258.4 ms. GPU
-  memory used per GPU: 7.2 GB with the defaults; 18.4, 19.5 and 23.2 GB
-  with the three MPDATA settings (start-up print 11.6, 11.6 and 16.8 GB).
+  memory used per GPU: 7.2 GB with the defaults, 12.1 GB with
+  `passive_posdef_limit` (start-up print 3.9 GB for the stored face fluxes); 18.4,
+  19.5 and 23.2 GB with the three MPDATA settings (start-up print 11.6, 11.6
+  and 16.8 GB).
   `'spline'` stops because the GPU has no parabolic splines.
 
 ## Numerics

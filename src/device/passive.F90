@@ -245,7 +245,7 @@ contains
     endif
     ! bgc_posdef_limit: the limiter's R array. alloc_passive returns early for ntp <= 0, so this is
     ! posdef_on .and. ntp > 0, the condition of case_io's passive_limit_init.
-    if (posdef_on) call passive_limit_alloc(ntp)
+    if (posdef_on) call passive_limit_alloc(ntp, .not. horiz_mpdata(bgc_scheme))
     ! bgc_horizontal = 'mpdata': the scratch of mpdata_mod (after hsimt_init, which allocates hzx)
     if (horiz_mpdata(bgc_scheme)) call mpdata_init(ntp)
   end subroutine alloc_passive

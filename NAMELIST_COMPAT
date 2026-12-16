@@ -172,10 +172,11 @@
 # below zero; posdef_report prints the CPU's daily lines (its diffusion lines appear when a tracer has a nonzero
 # tnu2 or v_sponge_trc, as the CPU's diff_on), with the tracer names the CPU prints (the same as the GPU's).
 # Deliberate differences from the CPU:
-#   - The GPU does not store the face fluxes: each of two kernels (R, then the update, with the halo exchange
-#     of R between them) forms every face from both of its cells, with identical values. The result is the
-#     CPU's up to the rounding of the sums; the limited advection update and the implicit vertical solve are
-#     two passes, as for HSIMT.
+#   - The advection face fluxes are stored as on the CPU (three tracer-sized double arrays, allocated only
+#     without MPDATA, which stores its own) and are the unlimited path's faces, so the result is the CPU's up
+#     to the rounding of the sums. Unlike the CPU, the limited advection update and the implicit vertical solve
+#     are two passes, as for HSIMT, and lateral diffusion stores nothing: each of its two kernels forms the
+#     faces of its cell, with identical values.
 #   - River faces are added after the limited update and are never limited. For inflow this equals the CPU
 #     (land donor, R = 1; the content C excludes the river). A river face carrying outflow (negative
 #     discharge) is counted in Q and scaled on the CPU and not on the GPU.
