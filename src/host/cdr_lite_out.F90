@@ -15,7 +15,7 @@ module cdr_lite_out
   !   FG_CDR_<..>_DIC<n>   air-sea CO2 flux of the DIC tracers
   ! wrt_alk selects the OAE ALK tracers, wrt_dic the OAE and DOR DIC
   ! tracers. Averages follow the CPU's calc_average: every step after the
-  ! step, avg = avg*(1-coef) + x*coef with coef = 1./navg in single
+  ! step, avg = avg*(1-coef) + x*coef with coef = 1/navg in double
   ! precision, avg_begin_time = time - dt at the first step of a period,
   ! avg_end_time = ocean_time = time (n+1). Not on the GPU yet:
   ! cdr_lite_monthly_averages (stops at start-up).
@@ -176,16 +176,15 @@ contains
 
   subroutine wrt_cdr_lite()
     ! Every step, after the step (the CPU's wrt_cdr_lite).
-    real(rp) :: tnow, om, cf
-    real :: coef
+    real(rp) :: tnow, om, cf, coef
     integer(ip) :: k
     if (.not. on) return
     tnow = start_time + dt * real(iic - ntstart + 1, rp)
     if (wrt_cdr_lite_avg) then
       if (navg == 0) avg_begin_time = tnow - dt
       navg = navg + 1
-      coef = 1. / navg
-      om = real(1 - coef, rp); cf = real(coef, rp)
+      coef = 1.0_rp / navg
+      om = 1 - coef; cf = coef
       call cdrl_out_accum(tp, ntp, nnew, om, cf, wrt_tracers, wrt_thickness_weighted, &
                           wrt_vertical_integrals, wfg, int(ir0, ip), int(ir1, ip), int(jr0, ip), int(jr1, ip))
       do k = 1, ns

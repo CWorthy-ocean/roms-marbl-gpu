@@ -10,6 +10,7 @@ module advect
   use halo_mod
   use time_state
   use arch_mod, only: sync_arch
+  use tracer_adv_codes, only: ts_vscheme, vert_centered
   implicit none
   private
 
@@ -17,6 +18,7 @@ module advect
   public :: horiz_c4_fluxes
   public :: vert_c4_fluxes
   public :: vert_u3_fluxes
+  public :: vert_corrector_fluxes
   public :: tracer_advect_fluxes
   public :: dump_horiz_flux_probe
   public :: fuse_tracers
@@ -334,6 +336,12 @@ contains
     integer(ip), intent(in) :: tidx, itrc
     call vert_fluxes(tidx, itrc, .false.)
   end subroutine vert_u3_fluxes
+
+  subroutine vert_corrector_fluxes(tidx, itrc)
+    ! The corrector's vertical fluxes of T and S: centred (C4) or upstream-biased (U3) as ts_vscheme says.
+    integer(ip), intent(in) :: tidx, itrc
+    call vert_fluxes(tidx, itrc, vert_centered(ts_vscheme))
+  end subroutine vert_corrector_fluxes
 
   subroutine vert_fluxes(tidx, itrc, centered)
     integer(ip), intent(in) :: tidx, itrc
@@ -685,8 +693,8 @@ contains
     ! one thread per column. The window t_km1..t_kp2 / Hz_km1..Hz_kp2 is
     ! shifted up the column, so each level is loaded once and each face
     ! value (v_face's arithmetic exactly) is computed once and reused as
-    ! the lower face of the next level. ctr = 1: centered (predictor);
-    ! 0: upstream-biased (corrector).
+    ! the lower face of the next level. ctr = 1: centered (predictor, and
+    ! the corrector of VSCHEME_C4); 0: upstream-biased (U3 corrector).
     ! thickness_tplus/tminus are expanded inline (as calls from this kernel
     ! they were not inlined): their slopes dlt(k-1) = dlt_m(k) and
     ! dlt(k+1) = dlt_p(k) are the same expressions on the same operands, so
@@ -758,8 +766,8 @@ contains
 
 
   subroutine cor_tracers_fused(tidx, n_new, dt_in)
-    ! step3d_t horizontal UP3 (all levels) then vertical U3 (column kernel)
-    ! for all tracers.
+    ! step3d_t horizontal UP3 (all levels) then vertical U3 or C4
+    ! (ts_vscheme, column kernel) for all tracers.
     integer(ip), intent(in) :: tidx, n_new
     real(rp), intent(in) :: dt_in
     integer(ip) :: i, j, k, itr, nx, ny, nz, ntr, ts, nn, lim, jpr, njp
@@ -817,7 +825,7 @@ contains
     enddo
     ! Vertical U3 pass, one thread per column (reads the stored
     ! horizontally updated t, as the former fused form did via tn).
-    call vert_column_fused(tidx, n_new, dt_in, 0)
+    call vert_column_fused(tidx, n_new, dt_in, merge(1_ip, 0_ip, vert_centered(ts_vscheme)))
   end subroutine cor_tracers_fused
 
 end module advect

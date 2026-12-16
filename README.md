@@ -531,6 +531,70 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- CDR_LITE averages (`wrt_cdr_lite_avg`) are weighted in double precision,
+  as in UCLA ROMS (CWorthy-ocean/ucla-roms#565). The single-precision
+  weight 1/n made an average differ from the mean of its steps by 1e-8 to
+  a few 1e-7 relative; averaged CDR_LITE values change in about their
+  seventh or eighth significant digit.
+- Child boundary data (`do_extract`): a nesting-file prefix (child name)
+  longer than 20 characters, C-Star's cap, stops the run at start-up with
+  a message naming it, as in UCLA ROMS (CWorthy-ocean/ucla-roms#567),
+  where, without PIO, a longer prefix was cut and could mix up children.
+  roms_gpu ran such a file correctly (it keeps one child and does not use
+  the cut name); the stop keeps the two models accepting the same files.
+- The optional group `&tracer_advection_settings` of UCLA ROMS
+  (CWorthy-ocean/ucla-roms#568) is read, with its 8 keys, defaults and
+  start-up checks, so one namelist runs on both models. `passive_posdef_limit`
+  or `passive_horizontal` `'mpdata'` with CDR_LITE tracers (`nt_cdr_oae`,
+  `nt_cdr_dor`) stops at start-up, as on the CPU. The defaults, `'u3'` and
+  `'default'` run as before. `active_vertical` / `passive_vertical` `'c4'`
+  runs: thickness-aware C4 in the corrector as well as the predictor, with no
+  upwind diffusion. `active_horizontal` / `passive_horizontal` `'hsimt'` runs: the
+  HSIMT scheme advects horizontally and vertically from the concentration at
+  time n (the implicit vertical solve still runs). `passive_posdef_limit`
+  runs: the positivity-only flux limiter scales the advection and lateral
+  diffusion fluxes of every passive tracer so that they cannot take a cell
+  below zero (conservative; an already-negative cell keeps its value;
+  sources and river faces are not limited; T and S are never limited), and
+  `posdef_report` prints its daily report. The face fluxes are stored once
+  per face, in three tracer-sized double arrays (24 bytes x tracers x
+  levels x the tile's wet columns plus its halo columns: about 4 GB per
+  GPU on MiniPac 2x2, allocated only without MPDATA; the start-up print
+  gives the largest over the ranks), and the limiter's factor R needs one
+  more tracer-sized double array; this memory is what makes the limiter
+  cheap (see the step costs below), and like MPDATA's it is managed memory
+  (more than the device holds pages and slows the run, it does not fail).
+  Like the CPU's, the limiter exchanges its factor R by halo exchange once per
+  advection and once more with lateral diffusion each step; the GPU sends all
+  passive tracers in one exchange, so the number of exchanges does not grow
+  with the tracers. The river faces are added after the limited update.
+  Lateral diffusion forms its faces from both of their cells in two kernels
+  (about 5 ms of the step on MiniPac). `passive_horizontal` `'mpdata'` runs
+  MPDATA for the passive tracers (`mpdata_iters`, `mpdata_plain`; also with
+  the limiter, which then uses the stored total face fluxes of MPDATA): the
+  fluxes are stored once per face and shared by the update and the limiter,
+  the river input is added to the
+  intermediate concentration separately (rounding-level differences) and
+  after the update to the result. It needs 7, 9, 11 or 13 tracer-sized
+  double arrays per GPU (plain or not; `mpdata_iters` 1 or more), up to
+  about 1.4 GB each on MiniPac (512x432x100, 32 MARBL tracers) on 2x2 GPUs
+  (the wettest tile), so up to 9.6, 12.3, 15.1 or 17.8 GB, plus the
+  limiter's array with `passive_posdef_limit`. They are managed memory: more than
+  the device holds pages and slows the run, it does not fail. The largest
+  figure over the ranks is printed at start-up. MPDATA adds width-2 halo
+  exchanges inside the step (one per pass, four per extra pass); its step
+  cost on more than one node is unverified at scale. Step cost on MiniPac
+  (2x2 GPUs, 1 node, 32 MARBL tracers, median steady step; A B B A): the
+  defaults 66.5 ms, as before the group was added (rivers included);
+  `passive_horizontal` `'hsimt'` 111.5 ms, `'hsimt'` for both blocks (active
+  and passive) 115.1 ms, `passive_posdef_limit` 125.3 ms, `'mpdata'`
+  164.8 ms, with the limiter 178.2 ms, with `mpdata_iters` 2 258.4 ms. GPU
+  memory used per GPU: 7.2 GB with the defaults, 12.1 GB with
+  `passive_posdef_limit` (start-up print 3.9 GB for the stored face fluxes);
+  18.4,
+  19.5 and 23.2 GB with the three MPDATA settings (start-up print 11.6, 11.6
+  and 16.8 GB).
+  `'spline'` stops because the GPU has no parabolic splines.
 - Results change: `omega` sizes the predictor's split of the vertical
   velocity into an explicit and an implicit part for the step the
   predictor takes, `(1 - AM3_crv) dt` = 5/6 `dt` (`lf_am3_weights`),

@@ -74,9 +74,14 @@ module extract_out
   real(rp) :: theta_s_chd = 5.0_rp, theta_b_chd = 2.0_rp, hc_chd = 250.0_rp
   logical :: do_extract = .false.
 
+  ! Longest set name (nesting-file prefix) kept whole: C-Star's cap on child
+  ! names, as UCLA ROMS's max_set_len. init_extract stops on a longer one.
+  integer, parameter :: max_set_len = 20
+
   type obj_t
     character(len=60) :: name = ''
-    character(len=20) :: set = '', bnd = ''      ! bnd with its leading '_'
+    character(len=max_set_len) :: set = ''
+    character(len=20) :: bnd = ''                ! bnd with its leading '_'
     integer :: dsize = 0, np = 0, start = 1, side = 0, p0 = 0
     logical :: scalar = .true.
     logical :: zeta = .false., ubar = .false., vbar = .false., u = .false., v = .false., w = .false., &
@@ -238,6 +243,16 @@ contains
       ! set = name up to the first '_', bnd = '_<side>' up to the second
       l = len_trim(oname)
       s = index(oname, '_')
+      ! The CPU's check (CWorthy-ocean/ucla-roms#567), for parity: the CPU
+      ! (without PIO) cuts a longer set name and could mix up children.
+      ! Here set is not read again and there is one child, but the same
+      ! nesting files must run, or stop, on both.
+      if (merge(s - 1, l, s > 0) > max_set_len) then
+        write(*,'(a,i0,a)') 'init_extract: the prefix '//oname(1:merge(s - 1, l, s > 0))//' of '// &
+          trim(extract_file)//' is longer than ', max_set_len, ' characters, the most ROMS keeps '// &
+          '(C-Star''s cap on child names): use a shorter make_nesting_info prefix'
+        error stop 'init_extract: nesting-file prefix too long'
+      endif
       if (s > 0) then
         obj(io)%set = oname(1:s - 1)
         i = index(oname(s + 1:l), '_')
