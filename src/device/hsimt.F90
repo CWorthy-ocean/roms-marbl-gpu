@@ -51,7 +51,7 @@ module hsimt_mod
 contains
 
   subroutine hsimt_init(want_hzx)
-    ! Allocate ohz (and hzx_tile when want_hzx, an MPDATA bgc block) once (after alloc_state, when decomp is
+    ! Allocate ohz (and hzx_tile when want_hzx, the MPDATA passive block) once (after alloc_state, when decomp is
     ! known); called only if a block uses HSIMT or MPDATA.
     logical, intent(in) :: want_hzx
     integer(ip) :: is, ie, js, je, nz

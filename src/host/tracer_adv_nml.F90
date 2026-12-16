@@ -13,7 +13,8 @@ module tracer_adv_nml
   ! so a 'spline' vertical scheme stops for good.
   ! ucla-roms also stops hsimt, mpdata and passive_posdef_limit with adv_isoneutral, diag_trc and do_upscale: the
   ! GPU stops on adv_isoneutral and diag_trc already (case_io read_numerics_settings, cpu_only_groups), so only
-  ! do_upscale is checked here (HSIMT with upscaling stops).
+  ! do_upscale is checked here (HSIMT with upscaling stops). The CPU also stops passive_posdef_limit and
+  ! passive_horizontal = 'mpdata' with CDR_LITE tracers (nt_cdr_oae + nt_cdr_dor > 0): the same check, same text.
   use kinds
   use nml_util, only: nml_stop, nml_not_gpu
   use tracer_adv_codes, only: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4, &
@@ -23,7 +24,6 @@ module tracer_adv_nml
   implicit none
   private
   public :: read_tracer_adv_namelist
-  public :: passive_posdef_limit, mpdata_iters, mpdata_plain, posdef_report
   ! The scheme codes and the resolved scheme of each block live in tracer_adv_codes (this module is their only
   ! writer).
 
@@ -46,12 +46,13 @@ module tracer_adv_nml
 
 contains
 
-  subroutine read_tracer_adv_namelist(unit, do_upscale)
+  subroutine read_tracer_adv_namelist(unit, do_upscale, nt_cdr_lite)
     ! Read the group (absent = defaults), resolve the blocks, run the CPU's start-up checks (init_tracer_adv), hand the
     ! settings to the device modules, and print the CPU's description when the group changes anything.
-    ! do_upscale: &upscale_settings, read before.
+    ! do_upscale: &upscale_settings, read before. nt_cdr_lite: nt_cdr_oae + nt_cdr_dor of &param_settings.
     integer, intent(in) :: unit
     logical, intent(in) :: do_upscale
+    integer(ip), intent(in) :: nt_cdr_lite
     integer :: ios
     character(len=512) :: msg
     logical :: changed
@@ -63,6 +64,12 @@ contains
     call resolve_block('active', active_horizontal, active_vertical, ts_scheme, ts_vscheme)
     call resolve_block('passive', passive_horizontal, passive_vertical, bgc_scheme, bgc_vscheme)
     if (mpdata_iters < 1) call fail('mpdata_iters must be >= 1')
+    ! The limiter and MPDATA need non-negative fields; the CDR_LITE tracers are signed anomalies that must move
+    ! exactly like DIC
+    if (nt_cdr_lite > 0 .and. (passive_posdef_limit .or. bgc_scheme == SCHEME_MPDATA)) &
+         call fail("passive_posdef_limit and passive_horizontal = 'mpdata' need non-negative tracers, and the "// &
+         'CDR_LITE tracers (nt_cdr_oae, nt_cdr_dor in PARAM_SETTINGS) are signed anomalies; '// &
+         "use 'u3' or 'hsimt' without the limiter, or run without CDR_LITE tracers")
     if (ts_scheme /= SCHEME_DEFAULT .or. bgc_scheme /= SCHEME_DEFAULT .or. passive_posdef_limit) then
       ! The split corrector skips the code paths of these switches (adv_isoneutral and diag_trc stop the GPU already)
       if (do_upscale) call fail('hsimt, mpdata and passive_posdef_limit do not work with adv_isoneutral '// &

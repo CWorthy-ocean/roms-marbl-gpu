@@ -282,7 +282,8 @@ contains
     call read_upscale_namelist(unit)
     call fs_read_namelist(unit)           ! &implicit_fs: implicit free surface when fs_mode = 'implicit'
     call read_cpu_only_groups(unit)       ! groups of UCLA ROMS features the GPU model does not have
-    call read_tracer_adv_namelist(unit, do_upscale)   ! &tracer_advection_settings (after numerics, upscale)
+    ! &tracer_advection_settings (after numerics, upscale; the CDR_LITE count for the limiter / MPDATA stop)
+    call read_tracer_adv_namelist(unit, do_upscale, int(nt_cdr_oae + nt_cdr_dor, ip))
     if (ndtfast_in == nml_unset_int) then ! as the CPU (check_ndtfast): the implicit free surface does not use it
       if (.not. fs_on) then
         write(*,'(a)') "ERROR: TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)"
@@ -827,7 +828,7 @@ contains
     call read_namelist(nml_path)
     call alloc_state(nt)
     ! inverse explicit-transport thickness of the HSIMT and MPDATA blocks: allocated once, only if a block uses it
-    ! (the passive count is not final here: MARBL and generic tracers are added later, so the bgc block is not
+    ! (the passive count is not final here: MARBL and generic tracers are added later, so the passive block is not
     ! gated on ntp)
     if (horiz_hsimt(ts_scheme) .or. horiz_hsimt(bgc_scheme) .or. horiz_mpdata(bgc_scheme)) &
          call hsimt_init(horiz_mpdata(bgc_scheme))

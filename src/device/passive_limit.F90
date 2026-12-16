@@ -1,6 +1,6 @@
 #include "mem_attr.inc"
 module passive_limit_mod
-  ! The positivity-only flux limiter of ucla-roms #568 (bgc_posdef_limit; tracer_adv_mod posdef_ratio, finish_batch,
+  ! The positivity-only flux limiter of ucla-roms #568 (passive_posdef_limit; tracer_adv_mod posdef_ratio, finish_batch,
   ! t3dmix_s_lim_*) and its daily report (posdef_report; report_posdef_limit) for the passive tracers of tp: every
   ! tracer after T and S, which is all of tp. Skamarock (2006): the fluxes leaving a cell are scaled so that it
   ! cannot end up negative, each face flux by the factor R of its donor cell (the flux sign picks the donor), so a
@@ -75,7 +75,7 @@ module passive_limit_mod
 
   ! The advective face fluxes of the limiter's own advection (passive_limit_adv_run), tp-shaped (ntr, 0:ntpcol, nz, 3)
   ! in the layout of mpdata_mod's md_fl: the west u face, the south v face and the face above each level. Allocated
-  ! once, only with bgc_posdef_limit and without MPDATA (which stores its own total fluxes).
+  ! once, only with passive_posdef_limit and without MPDATA (which stores its own total fluxes).
   real(rp), WORK_ATTR allocatable :: lim_fl(:, :, :, :)
 
   ! Report counters (device): cells with R < 1 per third of the levels, empty cells, withheld content, min R;

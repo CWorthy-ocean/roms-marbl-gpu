@@ -533,8 +533,10 @@ v0.1.2-beta, bit for bit.
   unchanged bit for bit.
 - The optional group `&tracer_advection_settings` of UCLA ROMS
   (CWorthy-ocean/ucla-roms#568) is read, with its 8 keys, defaults and
-  start-up checks, so one namelist runs on both models. The defaults, `'u3'`
-  and `'default'` run as before. `active_vertical` / `passive_vertical` `'c4'`
+  start-up checks, so one namelist runs on both models. `passive_posdef_limit`
+  or `passive_horizontal` `'mpdata'` with CDR_LITE tracers (`nt_cdr_oae`,
+  `nt_cdr_dor`) stops at start-up, as on the CPU. The defaults, `'u3'` and
+  `'default'` run as before. `active_vertical` / `passive_vertical` `'c4'`
   runs: thickness-aware C4 in the corrector as well as the predictor, with no
   upwind diffusion. `active_horizontal` / `passive_horizontal` `'hsimt'` runs: the
   HSIMT scheme advects horizontally and vertically from the concentration at
@@ -551,12 +553,16 @@ v0.1.2-beta, bit for bit.
   more tracer-sized double array; this memory is what makes the limiter
   cheap (see the step costs below), and like MPDATA's it is managed memory
   (more than the device holds pages and slows the run, it does not fail).
-  The river faces are added after the limited update. Lateral diffusion
-  forms its faces from both of their cells in two kernels (about 5 ms of
-  the step on MiniPac). `passive_horizontal` `'mpdata'` runs MPDATA for the
-  passive tracers (`mpdata_iters`, `mpdata_plain`; also with the limiter,
-  which then uses the stored total face fluxes of MPDATA): the fluxes are stored once per face
-  and shared by the update and the limiter, the river input is added to the
+  Like the CPU's, the limiter exchanges its factor R by halo exchange once per
+  advection and once more with lateral diffusion each step; the GPU sends all
+  passive tracers in one exchange, so the number of exchanges does not grow
+  with the tracers. The river faces are added after the limited update.
+  Lateral diffusion forms its faces from both of their cells in two kernels
+  (about 5 ms of the step on MiniPac). `passive_horizontal` `'mpdata'` runs
+  MPDATA for the passive tracers (`mpdata_iters`, `mpdata_plain`; also with
+  the limiter, which then uses the stored total face fluxes of MPDATA): the
+  fluxes are stored once per face and shared by the update and the limiter,
+  the river input is added to the
   intermediate concentration separately (rounding-level differences) and
   after the update to the result. It needs 7, 9, 11 or 13 tracer-sized
   double arrays per GPU (plain or not; `mpdata_iters` 1 or more), up to
@@ -569,11 +575,12 @@ v0.1.2-beta, bit for bit.
   cost on more than one node is unverified at scale. Step cost on MiniPac
   (2x2 GPUs, 1 node, 32 MARBL tracers, median steady step; A B B A): the
   defaults 66.5 ms, as before the group was added (rivers included);
-  `passive_horizontal` `'hsimt'` 111.5 ms, `'hsimt'` for both blocks 115.1 ms,
-  `passive_posdef_limit` 125.3 ms, `'mpdata'`
+  `passive_horizontal` `'hsimt'` 111.5 ms, `'hsimt'` for both blocks (active
+  and passive) 115.1 ms, `passive_posdef_limit` 125.3 ms, `'mpdata'`
   164.8 ms, with the limiter 178.2 ms, with `mpdata_iters` 2 258.4 ms. GPU
   memory used per GPU: 7.2 GB with the defaults, 12.1 GB with
-  `passive_posdef_limit` (start-up print 3.9 GB for the stored face fluxes); 18.4,
+  `passive_posdef_limit` (start-up print 3.9 GB for the stored face fluxes);
+  18.4,
   19.5 and 23.2 GB with the three MPDATA settings (start-up print 11.6, 11.6
   and 16.8 GB).
   `'spline'` stops because the GPU has no parabolic splines.

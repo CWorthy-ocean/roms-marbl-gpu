@@ -3,7 +3,7 @@ module tracer_adv_codes
   ! MARBL, generic and CDR_LITE). tracer_adv_nml resolves them from &tracer_advection_settings and is the only
   ! writer; the device modules, compiled before it, read them here. The codes are the CPU's SCHEME_* and VSCHEME_*
   ! (the GPU has no VSCHEME_SPLINE). Vertical: U3 = thickness-aware C4 predictor with U3 corrector, C4 =
-  ! thickness-aware C4 in both steps. Horizontal: UP3 (default), HSIMT or MPDATA (bgc block only); the last two
+  ! thickness-aware C4 in both steps. Horizontal: UP3 (default), HSIMT or MPDATA (passive block only); the last two
   ! advect vertically as well.
   use kinds
   implicit none
@@ -20,10 +20,10 @@ module tracer_adv_codes
   ! Resolved horizontal (SCHEME_*) and vertical (VSCHEME_*) scheme of each block
   integer(ip), save :: ts_scheme = SCHEME_DEFAULT, bgc_scheme = SCHEME_DEFAULT
   integer(ip), save :: ts_vscheme = VSCHEME_U3, bgc_vscheme = VSCHEME_U3
-  ! bgc_posdef_limit (the positivity-only limiter of every passive tracer; T and S are never limited) and
+  ! passive_posdef_limit (the positivity-only limiter of every passive tracer; T and S are never limited) and
   ! posdef_report (its daily report)
   logical, save :: posdef_on = .false., posdef_rep_on = .false.
-  ! mpdata_iters (antidiffusive passes) and mpdata_plain of the bgc block when it advects with MPDATA
+  ! mpdata_iters (antidiffusive passes) and mpdata_plain of the passive block when it advects with MPDATA
   integer(ip), save :: mpdata_npass = 1
   logical, save :: mpdata_plain_on = .false.
 
@@ -63,7 +63,7 @@ contains
 
   logical function horiz_mpdata(hcode)
     ! Whether a block's corrector advects with MPDATA (mpdata_mod): the counterpart of horiz_hsimt, and the one
-    ! place that maps a horizontal scheme to it. Only the bgc block can (resolve_block stops ts_horizontal =
+    ! place that maps a horizontal scheme to it. Only the passive block can (resolve_block stops active_horizontal =
     ! 'mpdata'), so step3d_t, passive_corrector, mpdata_init, case_io and the start-up print ask it of bgc_scheme.
     integer(ip), intent(in) :: hcode
     horiz_mpdata = (hcode == SCHEME_MPDATA)

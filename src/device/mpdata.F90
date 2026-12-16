@@ -1,8 +1,8 @@
 #include "mem_attr.inc"
 module mpdata_mod
   ! MPDATA tracer advection (Smolarkiewicz 1983, 1984; Smolarkiewicz and Grabowski 1990; Rutgers mpdata_adiff) of
-  ! ucla-roms #568 for the bgc block (bgc_horizontal = 'mpdata': every tracer of tp): mpdata_donor, mpdata_passes,
-  ! set_edge_ghosts, adiff_velocities, adiff_fluxes and prepare_schemes_step of tracer_adv_schemes_mod, with the
+  ! ucla-roms #568 for the passive block (passive_horizontal = 'mpdata': every tracer of tp): mpdata_donor,
+  ! mpdata_passes, set_edge_ghosts, adiff_velocities, adiff_fluxes and prepare_schemes_step of tracer_adv_schemes_mod, with the
   ! same constants, branches and operand order. Like HSIMT it evaluates the corrector from t(nstp) with the
   ! corrector transports FlxU, FlxV and the explicit We (hsimt_mod: hzx, ohz = 1/hzx); the implicit Wi part is left
   ! to the implicit vertical solve (passive_column_run with vadv = .false.).
@@ -38,7 +38,7 @@ module mpdata_mod
   ! mpdata_iters > 1), bup and bdn (2, none with mpdata_plain). So mpdata_init allocates 7 (plain, mpdata_iters 1),
   ! 9 (not plain, 1), 11 (plain, 2 or more) or 13 (not plain, 2 or more) arrays of the size of tp, in double
   ! precision. MiniPac (512x432x100, 32 MARBL tracers) on 2x2 GPUs: up to about 1.4 GB per array on the wettest
-  ! tile, so up to 9.6, 12.3, 15.1 or 17.8 GB per GPU, plus the limiter's R array with bgc_posdef_limit. The
+  ! tile, so up to 9.6, 12.3, 15.1 or 17.8 GB per GPU, plus the limiter's R array with passive_posdef_limit. The
   ! arrays are managed memory: more than the device holds pages and slows the run, it does not fail. mpdata_init
   ! prints the largest figure over the ranks.
   use kinds
