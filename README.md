@@ -531,6 +531,11 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- CDR_LITE averages (`wrt_cdr_lite_avg`) are weighted in double precision,
+  as in UCLA ROMS (CWorthy-ocean/ucla-roms#565). The single-precision
+  weight 1/n made an average differ from the mean of its steps by 1e-8 to
+  a few 1e-7 relative; averaged CDR_LITE values change in about their
+  seventh or eighth significant digit.
 - Child boundary data (`do_extract`): a nesting-file prefix (child name)
   longer than 20 characters, C-Star's cap, stops the run at start-up with
   a message naming it, as in UCLA ROMS (CWorthy-ocean/ucla-roms#567),
