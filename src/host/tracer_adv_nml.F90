@@ -7,18 +7,18 @@ module tracer_adv_nml
   ! uniform, so the GPU keeps one scheme code and one vertical code per block (ts = active: temperature and
   ! salinity; bgc = passive: every other tracer, MARBL, generic and CDR_LITE) as a deliberate simplification.
   !
-  ! HSIMT runs (hsimt_mod), and so does the positivity limiter with its daily report (passive_limit_mod; the flags
-  ! posdef_on and posdef_rep_on of tracer_adv_codes). MPDATA is not implemented yet: every such
-  ! setting stops at start-up (not_implemented_yet), one statement per key (active_horizontal = 'mpdata' is stopped
-  ! earlier by resolve_block, on both models). The GPU has no parabolic splines, so a 'spline' vertical scheme
-  ! stops for good.
+  ! HSIMT (hsimt_mod), MPDATA (mpdata_mod; mpdata_iters and mpdata_plain go to tracer_adv_codes) and the positivity
+  ! limiter with its daily report (passive_limit_mod; the flags posdef_on and posdef_rep_on of tracer_adv_codes)
+  ! run. active_horizontal = 'mpdata' is stopped by resolve_block, on both models. The GPU has no parabolic splines,
+  ! so a 'spline' vertical scheme stops for good.
   ! ucla-roms also stops hsimt, mpdata and passive_posdef_limit with adv_isoneutral, diag_trc and do_upscale: the
   ! GPU stops on adv_isoneutral and diag_trc already (case_io read_numerics_settings, cpu_only_groups), so only
   ! do_upscale is checked here (HSIMT with upscaling stops).
   use kinds
   use nml_util, only: nml_stop, nml_not_gpu
   use tracer_adv_codes, only: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT, VSCHEME_U3, VSCHEME_C4, &
-                              ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme, posdef_on, posdef_rep_on
+                              ts_scheme, bgc_scheme, ts_vscheme, bgc_vscheme, posdef_on, posdef_rep_on, &
+                              mpdata_npass, mpdata_plain_on, horiz_mpdata
   use comm_mod, only: comm_rank
   implicit none
   private
@@ -47,8 +47,8 @@ module tracer_adv_nml
 contains
 
   subroutine read_tracer_adv_namelist(unit, do_upscale)
-    ! Read the group (absent = defaults), resolve the blocks, run the CPU's start-up checks (init_tracer_adv), stop on
-    ! what the GPU does not implement yet, and print the CPU's description when the group changes anything.
+    ! Read the group (absent = defaults), resolve the blocks, run the CPU's start-up checks (init_tracer_adv), hand the
+    ! settings to the device modules, and print the CPU's description when the group changes anything.
     ! do_upscale: &upscale_settings, read before.
     integer, intent(in) :: unit
     logical, intent(in) :: do_upscale
@@ -72,25 +72,15 @@ contains
     if (posdef_report .and. .not. passive_posdef_limit) &
          call fail('posdef_report needs passive_posdef_limit = .true.')
 
-    call not_implemented_yet()
     posdef_on = passive_posdef_limit
+    mpdata_npass = mpdata_iters
+    mpdata_plain_on = mpdata_plain
     posdef_rep_on = posdef_report
 
     changed = ts_scheme /= SCHEME_DEFAULT .or. bgc_scheme /= SCHEME_DEFAULT .or. ts_vscheme /= VSCHEME_U3 .or. &
               bgc_vscheme /= VSCHEME_U3 .or. passive_posdef_limit .or. posdef_report
     if (changed .and. comm_rank() == 0) call describe_settings()
   end subroutine read_tracer_adv_namelist
-
-  subroutine not_implemented_yet()
-    ! Settings whose scheme is not on the GPU yet. One statement per key; a later stage removes its own.
-    call yet('passive_horizontal', bgc_scheme == SCHEME_MPDATA, "'"//trim(passive_horizontal)//"'")
-  end subroutine not_implemented_yet
-
-  subroutine yet(key, on, value)
-    character(len=*), intent(in) :: key, value
-    logical, intent(in) :: on
-    if (on) call nml_not_gpu(group, key, trim(value), 'not implemented on the GPU model yet')
-  end subroutine yet
 
   subroutine fail(text)
     ! The CPU's raise_global message, as a stop
@@ -154,7 +144,7 @@ contains
            'and lateral diffusion (tnu2, sponge) fluxes'
       if (posdef_report) write(*,'(3x,A)') 'positivity limiter: daily report (posdef_report)'
     endif
-    if (bgc_scheme == SCHEME_MPDATA) then
+    if (horiz_mpdata(bgc_scheme)) then
       if (mpdata_plain) then
         write(*,'(3x,A,I0,A)') 'MPDATA: plain (no third-order terms, no beta-ratio limiter), ', &
              mpdata_iters, ' antidiffusive pass(es)'

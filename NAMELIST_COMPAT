@@ -143,15 +143,29 @@
 # 'c4', and active_horizontal or passive_horizontal 'hsimt' run (HSIMT advects horizontally and vertically from the
 # concentration at n, with the explicit transports; the implicit vertical solve still runs), and
 # passive_posdef_limit and posdef_report run (the positivity-only limiter of every passive tracer, advection and
-# lateral diffusion, and its daily report with the CPU's lines; T and S are never limited). The other settings are
-# not implemented yet and stop at start-up naming the key: passive_horizontal 'mpdata' (active_horizontal
-# 'mpdata' stops on both models).
+# lateral diffusion, and its daily report with the CPU's lines; T and S are never limited), and
+# passive_horizontal 'mpdata' with mpdata_iters and mpdata_plain (MPDATA for the passive tracers, below;
+# active_horizontal 'mpdata' stops on both models).
 # 'spline' as a vertical scheme stops for good (the GPU has no parabolic splines). The CPU's other stops
 # (adv_isoneutral and diag_trc with the new schemes) are already stops of the GPU. One deliberate difference
 # in HSIMT: the CPU divides by the explicit-transport thickness hzx = Hz + dt*pm*pn*(Wi(k) - Wi(k-1)) without a
 # guard; the GPU uses 1/max(hzx, 1e-30), identical wherever hzx > 1e-30 (all wet points) and finite on a land or
 # halo cell with a zero thickness. River faces carry the river flux as in the default scheme (added after the
 # advection rather than overwriting the face flux: rounding-level differences).
+#
+# bgc_horizontal 'mpdata' runs the CPU's passive-tracer MPDATA (donor-cell step, then mpdata_iters antidiffusive
+# passes with the third-order terms and the beta limit; mpdata_plain drops the terms and the limit), with or
+# without bgc_posdef_limit (the limiter then works on the stored total face fluxes, as the CPU's does). Deliberate
+# differences: river input enters the intermediate concentration as a separate addition (rounding-level
+# differences from the CPU's single expression) and, as in HSIMT, is added after the update and never limited;
+# the Courant numbers use 1/max(hzx, 1e-30), the other hzx terms none; the antidiffusive velocities are exchanged
+# one component at a time (three exchanges per extra pass; the CPU sends them in one call), the concentration
+# once per pass. MPDATA needs 7 (plain, mpdata_iters 1), 9 (not plain, 1), 11 (plain, 2 or more) or 13 (not plain,
+# 2 or more) tracer-sized double arrays per GPU, plus the limiter's R array with bgc_posdef_limit: on MiniPac
+# (512x432x100, 32 MARBL tracers, 2x2 GPUs) up to about 1.4 GB each on the wettest tile, so up to 9.6 / 12.3 /
+# 15.1 / 17.8 GB. They are managed memory: more than the
+# device holds pages and slows the run, it does not fail. The start-up print gives the largest over the ranks.
+# More than 128 tracers stop at start-up (mpdata_init). Step cost on more than one node: unverified at scale.
 #
 # bgc_posdef_limit runs: every passive tracer (T and S never) has its advection (UP3 + U3/C4, or HSIMT) and
 # lateral diffusion (tnu2, sponge) fluxes scaled by the factor R of the donor cell, so they cannot take a cell

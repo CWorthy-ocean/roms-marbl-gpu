@@ -34,7 +34,7 @@ module hsimt_mod
 
   public :: hsimt_init, hsimt_prepare, cor_tracers_hsimt
   public :: hsimt_fx, hsimt_fy, hsimt_fz
-  public :: ohz
+  public :: ohz, hzx_tile
 
   real(rp), parameter :: eps1 = 1.0e-12_rp          ! Rutgers eps1
   real(rp), parameter :: cc1 = 0.25_rp              ! limiter coefficients
@@ -43,23 +43,32 @@ module hsimt_mod
   real(rp), parameter :: HZX_MIN = 1.0e-30_rp       ! guard of ohz (see above)
 
   ! Inverse of the explicit-transport thickness hzx over the whole tile array; allocated once, only when a block
-  ! uses HSIMT (hsimt_init). hzx itself is not stored: only ohz is read. MPDATA adds what it needs in its own stage.
+  ! uses HSIMT or MPDATA (hsimt_init). HSIMT reads ohz only. MPDATA (mpdata_mod) also divides by hzx and
+  ! multiplies by it in its fluxes, so hzx_tile (= hzx) is kept as well, allocated only for MPDATA.
   real(rp), WORK_ATTR allocatable :: ohz(:,:,:)
+  real(rp), WORK_ATTR allocatable :: hzx_tile(:,:,:)
 
 contains
 
-  subroutine hsimt_init()
-    ! Allocate ohz once (after alloc_state, when decomp is known); called only if a block uses HSIMT.
+  subroutine hsimt_init(want_hzx)
+    ! Allocate ohz (and hzx_tile when want_hzx, an MPDATA bgc block) once (after alloc_state, when decomp is
+    ! known); called only if a block uses HSIMT or MPDATA.
+    logical, intent(in) :: want_hzx
     integer(ip) :: is, ie, js, je, nz
     if (allocated(ohz)) return
     is = decomp%is; ie = decomp%ie; js = decomp%js; je = decomp%je; nz = decomp%nz
     allocate(ohz(is:ie, js:je, nz))
     ohz = 1.0_rp
+    if (want_hzx) then
+      allocate(hzx_tile(is:ie, js:je, nz))
+      hzx_tile = 1.0_rp
+    endif
   end subroutine hsimt_init
 
   subroutine hsimt_prepare(dt_in)
-    ! Once per step before the tracer corrector (prepare_schemes_step of the CPU): ohz over the whole tile
-    ! array (the CPU's range is the halo of 2, or the first ghost cell at a domain edge: a subset).
+    ! Once per step before the tracer corrector (prepare_schemes_step of the CPU): ohz (and hzx_tile for MPDATA)
+    ! over the whole tile array (the CPU's range is the halo of 2, or the first ghost cell at a domain edge: a
+    ! subset).
     real(rp), intent(in) :: dt_in
     integer(ip) :: i, j, k, nz, is, ie, js, je
     real(rp) :: dtl, hzx
@@ -77,7 +86,26 @@ contains
         enddo
       enddo
     enddo
+    if (allocated(hzx_tile)) call hzx_fill(dtl)
   end subroutine hsimt_prepare
+
+  subroutine hzx_fill(dtl)
+    ! hzx itself (MPDATA): the same expression as ohz's, unguarded as the CPU's
+    real(rp), intent(in) :: dtl
+    integer(ip) :: i, j, k, nz, is, ie, js, je
+    nz = decomp%nz
+    is = decomp%is; ie = decomp%ie; js = decomp%js; je = decomp%je
+#ifdef USE_CUDA
+    !$cuf kernel do(3) <<<*,*>>>
+#endif
+    do k = 1, nz
+      do j = js, je
+        do i = is, ie
+          hzx_tile(i, j, k) = Hz(i, j, k) + dtl * pm(i, j) * pn(i, j) * (Wi(i, j, k) - Wi(i, j, k - 1))
+        enddo
+      enddo
+    enddo
+  end subroutine hzx_fill
 
   ! ---------------------------------------------------------------- limiter
   DEVICE_ATTR

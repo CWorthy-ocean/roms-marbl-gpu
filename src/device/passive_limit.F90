@@ -27,6 +27,8 @@ module passive_limit_mod
   ! The vertical flux of a face is vflux_face (column_col's arithmetic) and the horizontal UP3 faces are up3_faces,
   ! the faces of the unlimited paths, so with R = 1 the limited update equals the unlimited one up to the rounding
   ! of the sums (the divergence is applied in one expression before the implicit solve, not inside it).
+  !   stored fluxes (passive_limit_stored_run, MPDATA): the same R and apply from the total face fluxes MPDATA
+  !     stores (mpdata_mod md_fl) instead of faces formed here; content tp(nnew) as for advection.
   ! Order of the sources in passive_corrector when limited: CDR releases into tp(nnew), limited advection (R kernel,
   ! exchange of R, apply kernel), river faces (rivers_tp), the column pass (surface fluxes, implicit solve), t3dbc.
   !
@@ -53,7 +55,8 @@ module passive_limit_mod
 #endif
   implicit none
   private
-  public :: passive_limit_alloc, passive_limit_init, passive_limit_adv_run, passive_limit_t3dmix_run
+  public :: passive_limit_alloc, passive_limit_init, passive_limit_adv_run, passive_limit_stored_run, &
+            passive_limit_t3dmix_run
   public :: posdef_report_step
 
   ! A cell may lose at most this fraction of its content (a cell the limiter drains would otherwise land at
@@ -172,6 +175,68 @@ contains
     endif
   end function ratio_of
 
+  DEVICE_ATTR
+  function lim_outflow(fxw, fxe, fes, fen, fzt, fzb) result(q)
+    ! the parts of the six face fluxes that leave the cell, per area
+    real(rp), value :: fxw, fxe, fes, fen, fzt, fzb
+    real(rp) :: q
+    q = max(fxe, 0.0_rp) + max(-fxw, 0.0_rp) + max(fen, 0.0_rp) + max(-fes, 0.0_rp) &
+        + max(fzt, 0.0_rp) + max(-fzb, 0.0_rp)
+  end function lim_outflow
+
+  DEVICE_ATTR
+  subroutine lim_ratio_report(q, c, dtpp, dtp, rep, k, nz, r, n1, n2, n3, nek, whk, rmn)
+    ! Mode 1 of one cell and level, from the outflow q and the content c: R and the report
+    ! counters (lim_col and lim_stored_col share it, so they cannot drift apart)
+    real(rp), value :: q, c, dtpp, dtp
+    logical, value :: rep
+    integer(ip), value :: k, nz
+    real(rp), intent(out) :: r
+    integer(8), intent(inout) :: n1, n2, n3, nek
+    real(rp), intent(inout) :: whk, rmn
+    real(rp) :: cpos
+    integer(ip) :: kb
+    cpos = max(c, 0.0_rp) * posdef_margin
+    r = ratio_of(q, dtpp, cpos)
+    if (rep .and. r < 1.0_rp) then
+      kb = min(3, 1 + (3 * (nz - k)) / nz)
+      if (kb == 1) then
+        n1 = n1 + 1_8
+      elseif (kb == 2) then
+        n2 = n2 + 1_8
+      else
+        n3 = n3 + 1_8
+      endif
+      if (r == 0.0_rp) nek = nek + 1_8           ! R = 0 only for content <= 0
+      whk = whk + (1.0_rp - r) * dtp * q
+      rmn = min(rmn, r)
+    endif
+  end subroutine lim_ratio_report
+
+  DEVICE_ATTR
+  function lim_apply(c, dtpp, fxw, fxe, fes, fen, fzt, fzb, rc, rxw, rxe, rys, ryn, rup, rdn, ktop, kbot) result(v)
+    ! Mode 2 of one cell and level: the content c minus the divergence of the six face fluxes, each times the R of
+    ! its donor cell (the flux sign picks the donor). rup and rdn are the R of the cells above and below, read
+    ! only where those exist (ktop: k < nz, kbot: k > 1); the top and bottom faces are zero, unlimited.
+    real(rp), value :: c, dtpp, fxw, fxe, fes, fen, fzt, fzb, rc, rxw, rxe, rys, ryn, rup, rdn
+    logical, value :: ktop, kbot
+    real(rp) :: v, fup, fdn
+    if (ktop) then
+      fup = fzt * merge(rc, rup, fzt > 0.0_rp)
+    else
+      fup = fzt
+    endif
+    if (kbot) then
+      fdn = fzb * merge(rdn, rc, fzb > 0.0_rp)
+    else
+      fdn = fzb
+    endif
+    v = c - dtpp * ( &
+         fxe * merge(rc, rxe, fxe > 0.0_rp) - fxw * merge(rxw, rc, fxw > 0.0_rp) &
+         + fen * merge(rc, ryn, fen > 0.0_rp) - fes * merge(rys, rc, fes > 0.0_rp) &
+         + fup - fdn)
+  end function lim_apply
+
   ! ------------------------------------------------- advection, one thread per (tracer, wet column, levels)
   DEVICE_ATTR
   subroutine lim_col(mode, hs, ctr, rep, itr, ci, i, j, k0, k1, dtp, ntr, nx, ny, is, ie, js, je, nz, &
@@ -198,12 +263,12 @@ contains
     real(rp), intent(inout) :: rw(ntr, 2), rm_(ntr, 2)
     real(rp) :: dtpp, rm, t0, xm2, xm1, xp1, xp2, ym2, ym1, yp1, yp2, zm2, zm1, zp1, zp2
     real(rp) :: um0, um1, um2, um3, vm0, vm1, vm2, vm3, fu1, fu2, fv1, fv2
-    real(rp) :: fxw, fxe, fes, fen, fzt, fzb, q, cpos, r, whk, rmn
-    real(rp) :: rc, rxw, rxe, rys, ryn, fup, fdn
+    real(rp) :: fxw, fxe, fes, fen, fzt, fzb, q, r, whk, rmn
+    real(rp) :: rc, rxw, rxe, rys, ryn, rup, rdn
     logical :: wedge, eedge, sedge, nedge, bu0, bu1, bu2, bu3, bv0, bv1, bv2, bv3, ow, oe, os, on
     logical :: brw, brc, bre, brs, brn
-    integer(ip) :: nb8(8), k, kb
-    integer(8) :: tk, ts0, o1, o2, o3, o4, o5, o6, o7, o8, n1, n2, n3, nek, dk
+    integer(ip) :: nb8(8), k
+    integer(8) :: tk, ts0, o1, o2, o3, o4, o5, o6, o7, o8, n1, n2, n3, nek
     call stencil_cols(ci, i, nx, ncl, nwet_, nbt_, nb8)
     dtpp = dtp * pm_(i, j) * pn_(i, j)
     rm = rmask_(i, j)
@@ -262,49 +327,73 @@ contains
                                     Hz_(i, j, max(k - 2, 1)), Hz_(i, j, k - 1), Hz_(i, j, k), Hz_(i, j, min(k + 1, nz)))
       endif
       if (mode == 1) then
-        q = max(fxe, 0.0_rp) + max(-fxw, 0.0_rp) + max(fen, 0.0_rp) + max(-fes, 0.0_rp) &
-            + max(fzt, 0.0_rp) + max(-fzb, 0.0_rp)
-        cpos = max(real(tpn(ts0), rp), 0.0_rp) * posdef_margin
-        r = ratio_of(q, dtpp, cpos)
+        q = lim_outflow(fxw, fxe, fes, fen, fzt, fzb)
+        call lim_ratio_report(q, real(tpn(ts0), rp), dtpp, dtp, rep, k, nz, r, n1, n2, n3, nek, whk, rmn)
         rl(ts0) = r
-        if (rep .and. r < 1.0_rp) then
-          kb = min(3, 1 + (3 * (nz - k)) / nz)
-          if (kb == 1) then
-            n1 = n1 + 1_8
-          elseif (kb == 2) then
-            n2 = n2 + 1_8
-          else
-            n3 = n3 + 1_8
-          endif
-          if (r == 0.0_rp) nek = nek + 1_8           ! R = 0 only for content <= 0
-          whk = whk + (1.0_rp - r) * dtp * q
-          rmn = min(rmn, r)
-        endif
       else
-        ! each face flux times the R of its donor cell; the top and bottom faces are zero, unlimited
+        ! each face flux times the R of its donor cell
         rc = rl(ts0)
         rxw = rl(ts0 + o2); rxe = rl(ts0 + o3); rys = rl(ts0 + o6); ryn = rl(ts0 + o7)
-        if (k < nz) then
-          dk = ts0 + tk
-          fup = fzt * merge(rc, rl(dk), fzt > 0.0_rp)
-        else
-          fup = fzt
-        endif
-        if (k > 1) then
-          dk = ts0 - tk
-          fdn = fzb * merge(rl(dk), rc, fzb > 0.0_rp)
-        else
-          fdn = fzb
-        endif
-        tpn(ts0) = real(real(tpn(ts0), rp) - dtpp * ( &
-             fxe * merge(rc, rxe, fxe > 0.0_rp) - fxw * merge(rxw, rc, fxw > 0.0_rp) &
-             + fen * merge(rc, ryn, fen > 0.0_rp) - fes * merge(rys, rc, fes > 0.0_rp) &
-             + fup - fdn), pp)
+        rup = rc; rdn = rc
+        if (k < nz) rup = rl(ts0 + tk)
+        if (k > 1) rdn = rl(ts0 - tk)
+        tpn(ts0) = real(lim_apply(real(tpn(ts0), rp), dtpp, fxw, fxe, fes, fen, fzt, fzb, rc, rxw, rxe, rys, ryn, &
+                                  rup, rdn, k < nz, k > 1), pp)
       endif
       ts0 = ts0 + tk
     enddo
     if (mode == 1 .and. rep) call rep_flush(itr, 1_ip, ntr, n1, n2, n3, nek, whk, rmn, rn, re, rw, rm_)
   end subroutine lim_col
+
+  ! ------------------------------------------- advection with stored face fluxes (MPDATA)
+  DEVICE_ATTR
+  subroutine lim_stored_col(mode, rep, itr, ci, i, j, k0, k1, dtp, ntr, nx, ny, nz, ncl, nwet_, nbt_, fl, tpn, rl, &
+                            rn, re, rw, rm_)
+    ! lim_col for fluxes that are stored, not formed: fl(:, :, :, 1) is the u flux of the west face of each cell,
+    ! fl(.., 2) the v flux of its south face, fl(.., 3) the flux through the face above level k (zero above the
+    ! top level), all in the advective sign. A face has one stored value, read by both cells that share it (the
+    ! east and north faces of a cell are the west and south faces of its neighbours, nbt_ columns 3 and 7). Mode 1:
+    ! R into rl from the content in tpn. Mode 2: the limited divergence subtracted from tpn. The arithmetic of
+    ! lim_col from the face fluxes on (the report counters and the posdef sums are the same).
+    integer(ip), intent(in) :: mode, itr, ci, i, j, k0, k1, ntr, nx, ny, nz, ncl, nwet_
+    logical, intent(in) :: rep
+    real(rp), intent(in) :: dtp
+    integer(ip), intent(in) :: nbt_(8, nwet_)
+    real(rp), intent(in) :: fl(ntr, 0:ncl, nz, 3)
+    real(pp), intent(inout) :: tpn(ntr, 0:ncl, nz)
+    real(rp), intent(inout) :: rl(ntr, 0:ncl, nz)
+    integer(8), intent(inout) :: rn(3, ntr, 2), re(ntr, 2)
+    real(rp), intent(inout) :: rw(ntr, 2), rm_(ntr, 2)
+    real(rp) :: dtpp, q, r, whk, rmn, rc, rxw, rxe, rys, ryn, rup, rdn
+    real(rp) :: fxw, fxe, fes, fen, fzt, fzb
+    integer(8) :: n1, n2, n3, nek
+    integer(ip) :: k, cw, ce, cs, cn
+    cw = nbt_(2, ci); ce = nbt_(3, ci); cs = nbt_(6, ci); cn = nbt_(7, ci)
+    dtpp = dtp * pm(i, j) * pn(i, j)
+    n1 = 0_8; n2 = 0_8; n3 = 0_8; nek = 0_8; whk = 0.0_rp; rmn = 1.0_rp
+    do k = k0, k1
+      fxw = fl(itr, ci, k, 1); fxe = fl(itr, ce, k, 1)
+      fes = fl(itr, ci, k, 2); fen = fl(itr, cn, k, 2)
+      fzt = 0.0_rp
+      fzb = 0.0_rp
+      if (k < nz) fzt = fl(itr, ci, k, 3)
+      if (k > 1) fzb = fl(itr, ci, k - 1, 3)
+      if (mode == 1) then
+        q = lim_outflow(fxw, fxe, fes, fen, fzt, fzb)
+        call lim_ratio_report(q, real(tpn(itr, ci, k), rp), dtpp, dtp, rep, k, nz, r, n1, n2, n3, nek, whk, rmn)
+        rl(itr, ci, k) = r
+      else
+        rc = rl(itr, ci, k)
+        rxw = rl(itr, cw, k); rxe = rl(itr, ce, k); rys = rl(itr, cs, k); ryn = rl(itr, cn, k)
+        rup = rc; rdn = rc
+        if (k < nz) rup = rl(itr, ci, k + 1)
+        if (k > 1) rdn = rl(itr, ci, k - 1)
+        tpn(itr, ci, k) = real(lim_apply(real(tpn(itr, ci, k), rp), dtpp, fxw, fxe, fes, fen, fzt, fzb, rc, rxw, rxe, &
+                                         rys, ryn, rup, rdn, k < nz, k > 1), pp)
+      endif
+    enddo
+    if (mode == 1 .and. rep) call rep_flush(itr, 1_ip, ntr, n1, n2, n3, nek, whk, rmn, rn, re, rw, rm_)
+  end subroutine lim_stored_col
 
   ! ------------------------------------------------ lateral diffusion, one thread per (tracer, cell)
   DEVICE_ATTR
@@ -392,6 +481,28 @@ contains
                  Hz_, We_, pm_, pn_, FlxU_, FlxV_, umask_, vmask_, rmask_, lc, rn, re, rw, rm_)
   end subroutine lim_adv_kernel
 
+  attributes(global) launch_bounds(128, 2) subroutine lim_stored_kernel(mode, rep, nwet_, nlev, wet_i_, wet_j_, dtp, ntr, &
+                                  nx, ny, nz, ncl, tpn, rl, nbt_, fl, rn, re, rw, rm_)
+    ! block (ntr, cells), grid (cells, level blocks of nlev), as lim_adv_kernel
+    integer(ip), value :: mode, nwet_, nlev, ntr, nx, ny, nz, ncl
+    logical, value :: rep
+    real(rp), value :: dtp
+    integer(ip), device, intent(in) :: wet_i_(*), wet_j_(*)
+    integer(ip), device, intent(in) :: nbt_(8, nwet_)
+    real(rp), device, intent(in) :: fl(ntr, 0:ncl, nz, 3)
+    real(pp), device, intent(inout) :: tpn(ntr, 0:ncl, nz)
+    real(rp), device, intent(inout) :: rl(ntr, 0:ncl, nz)
+    integer(8), device, intent(inout) :: rn(3, ntr, 2), re(ntr, 2)
+    real(rp), device, intent(inout) :: rw(ntr, 2), rm_(ntr, 2)
+    integer(ip) :: cc, k0, k1
+    cc = (blockIdx%x - 1) * blockDim%y + threadIdx%y
+    if (cc > nwet_) return
+    k0 = (blockIdx%y - 1) * nlev + 1
+    k1 = min(k0 + nlev - 1, nz)
+    call lim_stored_col(mode, rep, threadIdx%x, cc, wet_i_(cc), wet_j_(cc), k0, k1, dtp, ntr, nx, ny, nz, ncl, nwet_, nbt_, fl, &
+                        tpn, rl, rn, re, rw, rm_)
+  end subroutine lim_stored_kernel
+
   attributes(global) launch_bounds(128, 2) subroutine lim_mix_kernel(mode, rep, nel, nwet_, nmx, mixc_, wet_i_, wet_j_, &
                                   nr, nn, dtl, ntr, nz, is, ie, js, je, tp_, rl, nbt_, ncl, &
                                   Hz_, pm_, pn_, pmon_u_, pnom_v_, umask_, vmask_, sp_, tnu_, rn, re, rw, rm_)
@@ -464,6 +575,45 @@ contains
       if (mode == 1) call halo_fill_rlim(rlim, ntr)
     enddo
   end subroutine passive_limit_adv_run
+
+  subroutine passive_limit_stored_run(tp, ntr, fl, nn, dtp)
+    ! The limited corrector update of slot nn from stored total face fluxes (MPDATA, mpdata_mod md_fl): content in
+    ! slot nn (Hz*t plus CDR sources). Collective like passive_limit_adv_run (the exchange of R).
+    integer(ip), intent(in) :: ntr, nn
+    real(pp), WORK_ATTR intent(inout) :: tp(ntr, 0:ntpcol, decomp%nz, 3)
+    real(rp), WORK_ATTR intent(in) :: fl(ntr, 0:ntpcol, decomp%nz, 3)
+    real(rp), intent(in) :: dtp
+    integer(ip) :: nz, mode
+    logical :: rep
+#ifdef USE_CUDA
+    integer(ip) :: ncb
+    type(dim3) :: grid, block
+#else
+    integer(ip) :: itr, c
+#endif
+    nz = decomp%nz
+    rep = posdef_rep_on
+#ifdef USE_CUDA
+    if (ntr > 128) error stop 'passive_limit_stored_run: ntr > 128 (kernel block size)'
+    ncb = max(1_ip, 128_ip / ntr)
+    block = dim3(ntr, ncb, 1)
+    grid = dim3((max(nwet, 1_ip) + ncb - 1) / ncb, (nz + HLEV - 1) / HLEV, 1)
+#endif
+    do mode = 1, 2
+      if (nwet > 0) then
+#ifdef USE_CUDA
+        call lim_stored_kernel<<<grid, block>>>(mode, rep, nwet, HLEV, wet_i, wet_j, dtp, ntr, decomp%nx, decomp%ny, nz, ntpcol, &
+             tp(1, 0, 1, nn), rlim, tpnb, fl, rn_d, re_d, rw_d, rm_d)
+#else
+        do c = 1, nwet; do itr = 1, ntr
+          call lim_stored_col(mode, rep, itr, c, wet_i(c), wet_j(c), 1_ip, nz, dtp, ntr, decomp%nx, decomp%ny, nz, ntpcol, nwet, tpnb, fl, &
+               tp(1, 0, 1, nn), rlim, rn_d, re_d, rw_d, rm_d)
+        enddo; enddo
+#endif
+      endif
+      if (mode == 1) call halo_fill_rlim(rlim, ntr)
+    enddo
+  end subroutine passive_limit_stored_run
 
   subroutine passive_limit_t3dmix_run(tp, ntr, nr, nn, dtl, tnu)
     ! The limited lateral diffusion of slot nn from the fluxes of slot nr. Collective like passive_limit_adv_run:

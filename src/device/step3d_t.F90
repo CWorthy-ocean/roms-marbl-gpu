@@ -17,7 +17,8 @@ module step3d_t_mod
   use rivers_mod, only: river_on, rivers_ts, RIV_COR
   use cdr_src_mod, only: cdr_vol_on, cdr_apply_ts
   use hsimt_mod, only: hsimt_prepare, cor_tracers_hsimt
-  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt
+  use mpdata_mod, only: mpdata_prepare
+  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt, horiz_mpdata
   implicit none
   private
   public :: step3d_t
@@ -27,7 +28,7 @@ contains
   subroutine step3d_t()
     integer(ip) :: i, j, k, itrc, iAkt, nx, ny, nz, n_new, lim
     real(rp) :: cff, dt_loc
-    logical :: fused, hs_ts, hs_bgc, adv_done
+    logical :: fused, hs_ts, hs_bgc, adv_done, md_bgc
 
     nx = decomp%nx
     ny = decomp%ny
@@ -37,13 +38,16 @@ contains
     if (nz > COL_KMAX) error stop 'step3d_t: nz exceeds COL_KMAX'
     ! Hz (set_depth) and Wi (omega) are current: no exchange.
 
-    ! The horizontal scheme of each block, decided here once per step (the passive block's goes to
-    ! passive_corrector). HSIMT advects all tracers of its block in one kernel from t(nstp); its explicit vertical
-    ! flux replaces the corrector's.
+    ! The horizontal scheme of each block, decided here once per step (passive_corrector gets the passive
+    ! block's HSIMT flag and runs MPDATA for horiz_mpdata(bgc_scheme)). HSIMT advects all tracers of its block
+    ! in one kernel from t(nstp); its explicit vertical flux replaces the corrector's.
     hs_ts = horiz_hsimt(ts_scheme)
     hs_bgc = ntp > 0 .and. horiz_hsimt(bgc_scheme)
-    ! inverse explicit-transport thickness for the HSIMT blocks: once per step
-    if (hs_ts .or. hs_bgc) call hsimt_prepare(dt_loc)
+    md_bgc = ntp > 0 .and. horiz_mpdata(bgc_scheme)
+    ! inverse explicit-transport thickness for the HSIMT and MPDATA blocks: once per step (MPDATA also takes
+    ! the Courant numbers of its antidiffusive passes)
+    if (hs_ts .or. hs_bgc .or. md_bgc) call hsimt_prepare(dt_loc)
+    if (md_bgc) call mpdata_prepare(dt_loc)
     ! Advection of all tracers in one launch when it is safe (see
     ! fuse_tracers); forcing, the implicit solve and the OBC stay per tracer.
     fused = fuse_tracers(nrhs, n_new, n_new)

@@ -548,9 +548,21 @@ v0.1.2-beta, bit for bit.
   of two kernels forms every face from both of its cells (4 evaluations of
   each face against 2 in the unlimited path), and the river faces are
   added after the limited update; it needs one extra tracer-sized double
-  array. The other settings are not implemented yet and stop at start-up
-  naming the key: `passive_horizontal` `'mpdata'`. `'spline'` stops because the GPU has no
-  parabolic splines.
+  array. `passive_horizontal` `'mpdata'` runs MPDATA for the passive tracers
+  (`mpdata_iters`, `mpdata_plain`; also with the limiter, which then uses the
+  stored total face fluxes of MPDATA): the fluxes are stored once per face
+  and shared by the update and the limiter, the river input is added to the
+  intermediate concentration separately (rounding-level differences) and
+  after the update to the result. It needs 7, 9, 11 or 13 tracer-sized
+  double arrays per GPU (plain or not; `mpdata_iters` 1 or more), up to
+  about 1.4 GB each on MiniPac (512x432x100, 32 MARBL tracers) on 2x2 GPUs
+  (the wettest tile), so up to 9.6, 12.3, 15.1 or 17.8 GB, plus the
+  limiter's array with `passive_posdef_limit`. They are managed memory: more than
+  the device holds pages and slows the run, it does not fail. The largest
+  figure over the ranks is printed at start-up. MPDATA adds width-2 halo
+  exchanges inside the step (one per pass, four per extra pass); its step
+  cost on more than one node is unverified at scale. `'spline'` stops because the GPU
+  has no parabolic splines.
 
 ## Numerics
 

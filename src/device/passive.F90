@@ -24,8 +24,10 @@ module passive_mod
   use rivers_mod, only: river_on, rivers_tp, RIV_PRE, RIV_COR
   use cdr_src_mod, only: cdr_on, cdr_apply_tp
   use cdr_lite_mod, only: cdrl_on, cdrl_psf, psf_cflx
-  use tracer_adv_codes, only: bgc_vscheme, vert_centered, posdef_on
-  use passive_limit_mod, only: passive_limit_alloc, passive_limit_adv_run, passive_limit_t3dmix_run
+  use tracer_adv_codes, only: bgc_vscheme, vert_centered, posdef_on, bgc_scheme, horiz_mpdata
+  use passive_limit_mod, only: passive_limit_alloc, passive_limit_adv_run, passive_limit_stored_run, &
+                               passive_limit_t3dmix_run
+  use mpdata_mod, only: mpdata_init, mpdata_run, mpdata_apply, md_fl
 #ifdef USE_CUDA
   use arch_mod, only: work_stream
 #endif
@@ -244,6 +246,8 @@ contains
     ! bgc_posdef_limit: the limiter's R array. alloc_passive returns early for ntp <= 0, so this is
     ! posdef_on .and. ntp > 0, the condition of case_io's passive_limit_init.
     if (posdef_on) call passive_limit_alloc(ntp)
+    ! bgc_horizontal = 'mpdata': the scratch of mpdata_mod (after hsimt_init, which allocates hzx)
+    if (horiz_mpdata(bgc_scheme)) call mpdata_init(ntp)
   end subroutine alloc_passive
 
   subroutine init_passive()
@@ -324,12 +328,28 @@ contains
     ! t3dmix): no change in this stage.
     ! posdef_on (bgc_posdef_limit): the limited update of passive_limit_mod replaces the horizontal and vertical
     ! advection of either scheme; the order of the sources is in the header of passive_limit_mod.
+    ! bgc_horizontal = 'mpdata' (mpdata_mod): CDR releases into tp(nnew) first (the donor step's content), the
+    ! MPDATA fluxes of slot nstp stored per face (donor + antidiffusive passes), then their divergence applied,
+    ! limited with posdef_on (passive_limit_stored_run) or not (mpdata_apply), the river faces after it, and the
+    ! column pass with the implicit solve only, as for HSIMT.
     real(rp), intent(in) :: dt_in
     logical, intent(in) :: hs
     if (ntp <= 0) return
     ! slot nrhs (= 3): exchange started by pre_step3d after the predictor's
     ! boundary update, completed here
     call halo_tp_finish(tp, ntp)
+    if (horiz_mpdata(bgc_scheme)) then
+      if (cdr_on) call cdr_apply_tp(tp, ntp, nnew, dt_in)
+      call mpdata_run(tp, ntp, nstp, nnew, dt_in)
+      if (posdef_on) then
+        call passive_limit_stored_run(tp, ntp, md_fl, nnew, dt_in)
+      else
+        call mpdata_apply(tp, ntp, nnew, dt_in)
+      endif
+      if (river_on) call rivers_tp(tp, ntp, RIV_COR, nnew, dt_in)
+      call corrector_tail(dt_in, .false.)
+      return
+    endif
     if (posdef_on) then
       ! bgc_posdef_limit: the CDR releases first (the CPU's limiter content includes them), then the limited
       ! horizontal and vertical advection (passive_limit_mod), the river faces after it (unlimited), and the
@@ -338,10 +358,7 @@ contains
       call passive_limit_adv_run(tp, ntp, hs, merge(nstp, nrhs, hs), nnew, dt_in, &
                                  merge(1_ip, 0_ip, vert_centered(bgc_vscheme)))
       if (river_on) call rivers_tp(tp, ntp, RIV_COR, nnew, dt_in)
-      call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), &
-                              vadv=.false., use_fwd=.false., mirror=passive_mirror, &
-                              sflx_on=cdrl_on .or. psf_cflx, psf=cdrl_psf)
-      call passive_t3dbc()
+      call corrector_tail(dt_in, .false.)
       return
     endif
     if (hs) then
@@ -356,13 +373,21 @@ contains
     ! CDR_LITE DIC tracers and the CFLX_CORR restoring of DIC/ALK: surface
     ! flux (cdr_lite_io and frc_io, set at n+1/2) on the top layer after
     ! the vertical advection
-    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), &
-                            vadv=.not. hs, use_fwd=.false., mirror=passive_mirror, &
-                            sflx_on=cdrl_on .or. psf_cflx, psf=cdrl_psf)
-    call passive_t3dbc()
+    call corrector_tail(dt_in, .not. hs)
     ! No exchange of slot nnew here: MARBL and t3dmix read it at the point
     ! only (t3dmix's stencil is slot nrhs) and passive_t3dmix exchanges it.
   end subroutine passive_corrector
+
+  subroutine corrector_tail(dt_in, vadv)
+    ! The end of every corrector path: the column pass (surface fluxes, the vertical advection when vadv, the
+    ! implicit solve) and the open boundaries
+    real(rp), intent(in) :: dt_in
+    logical, intent(in) :: vadv
+    call passive_column_run(tp, ntp, nrhs, nnew, dt_in, merge(1_ip, 0_ip, vert_centered(bgc_vscheme)), &
+                            vadv=vadv, use_fwd=.false., mirror=passive_mirror, &
+                            sflx_on=cdrl_on .or. psf_cflx, psf=cdrl_psf)
+    call passive_t3dbc()
+  end subroutine corrector_tail
 
   ! ------------------------------------------------ lateral diffusion
   subroutine passive_t3dmix()
