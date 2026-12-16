@@ -531,6 +531,17 @@ v0.1.2-beta, bit for bit.
   point only when the child's vertical grid differs from the parent's,
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
+- CDR_LITE averages (`wrt_cdr_lite_avg`) are weighted in double precision,
+  as in UCLA ROMS (CWorthy-ocean/ucla-roms#565). The single-precision
+  weight 1/n made an average differ from the mean of its steps by 1e-8 to
+  a few 1e-7 relative; averaged CDR_LITE values change in about their
+  seventh or eighth significant digit.
+- Child boundary data (`do_extract`): a nesting-file prefix (child name)
+  longer than 20 characters, C-Star's cap, stops the run at start-up with
+  a message naming it, as in UCLA ROMS (CWorthy-ocean/ucla-roms#567),
+  where, without PIO, a longer prefix was cut and could mix up children.
+  roms_gpu ran such a file correctly (it keeps one child and does not use
+  the cut name); the stop keeps the two models accepting the same files.
 - The optional group `&tracer_advection_settings` of UCLA ROMS
   (CWorthy-ocean/ucla-roms#568) is read, with its 8 keys, defaults and
   start-up checks, so one namelist runs on both models. The defaults, `'u3'`
