@@ -561,8 +561,15 @@ v0.1.2-beta, bit for bit.
   the device holds pages and slows the run, it does not fail. The largest
   figure over the ranks is printed at start-up. MPDATA adds width-2 halo
   exchanges inside the step (one per pass, four per extra pass); its step
-  cost on more than one node is unverified at scale. `'spline'` stops because the GPU
-  has no parabolic splines.
+  cost on more than one node is unverified at scale. Step cost on MiniPac
+  (2x2 GPUs, 1 node, 32 MARBL tracers, median steady step; A B B A): the
+  defaults 66.5 ms, as before the group was added (rivers included);
+  `passive_horizontal` `'hsimt'` 111.5 ms, `'hsimt'` for both blocks 115.1 ms,
+  `passive_posdef_limit` 205.1 ms (`posdef_report` adds 0.9 ms), `'mpdata'`
+  164.8 ms, with the limiter 178.2 ms, with `mpdata_iters` 2 258.4 ms. GPU
+  memory used per GPU: 7.2 GB with the defaults; 18.4, 19.5 and 23.2 GB
+  with the three MPDATA settings (start-up print 11.6, 11.6 and 16.8 GB).
+  `'spline'` stops because the GPU has no parabolic splines.
 
 ## Numerics
 
