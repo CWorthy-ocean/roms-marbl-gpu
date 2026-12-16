@@ -14,6 +14,9 @@ module case_io
   use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
   use cpu_only_groups, only: read_cpu_only_groups
   use tracer_adv_nml, only: read_tracer_adv_namelist
+  use tracer_adv_codes, only: ts_scheme, bgc_scheme, horiz_hsimt, horiz_mpdata, posdef_on
+  use passive_limit_mod, only: passive_limit_init
+  use hsimt_mod, only: hsimt_init
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
   use cdr_io, only: read_cdr_namelist, init_cdr, set_cdr_pred
@@ -39,7 +42,7 @@ module case_io
   use sponge_io, only: load_rst_ub, init_spn_arrays, set_sponge_global_atts
   use sponge_out, only: set_spn_root, init_spn_output
   use passive_mod, only: ntp, tp, read_passive_namelist, alloc_passive, init_passive, passive_name, &
-       passive_hold, set_cdr_lite, passive_finish_list, ncdr, tnu2_tp, n_marbl, cdr0, passive_mirror
+       passive_hold, set_cdr_lite, passive_finish_list, ncdr, tnu2_tp, n_marbl, cdr0, passive_mirror, cpu_tracer_index
   use marbl_gpu, only: marbl_gpu_init_diagnostics
   use marbl_gpu, only: marbl_on, read_marbl_namelist, marbl_gpu_setup_tracers, marbl_gpu_init_forcing, &
                        marbl_gpu_load_state
@@ -279,7 +282,8 @@ contains
     call read_upscale_namelist(unit)
     call fs_read_namelist(unit)           ! &implicit_fs: implicit free surface when fs_mode = 'implicit'
     call read_cpu_only_groups(unit)       ! groups of UCLA ROMS features the GPU model does not have
-    call read_tracer_adv_namelist(unit, do_upscale)   ! &tracer_advection_settings (after numerics, upscale)
+    ! &tracer_advection_settings (after numerics, upscale; the CDR_LITE count for the limiter / MPDATA stop)
+    call read_tracer_adv_namelist(unit, do_upscale, int(nt_cdr_oae + nt_cdr_dor, ip))
     if (ndtfast_in == nml_unset_int) then ! as the CPU (check_ndtfast): the implicit free surface does not use it
       if (.not. fs_on) then
         write(*,'(a)') "ERROR: TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)"
@@ -823,6 +827,11 @@ contains
 
     call read_namelist(nml_path)
     call alloc_state(nt)
+    ! inverse explicit-transport thickness of the HSIMT and MPDATA blocks: allocated once, only if a block uses it
+    ! (the passive count is not final here: MARBL and generic tracers are added later, so the passive block is not
+    ! gated on ntp)
+    if (horiz_hsimt(ts_scheme) .or. horiz_hsimt(bgc_scheme) .or. horiz_mpdata(bgc_scheme)) &
+         call hsimt_init(horiz_mpdata(bgc_scheme))
     call init_pflx()                    ! calc_pflx: running means (restart fields) and fluxes
     call init_sponge_tune()             ! apply_sponge_tune: boundary tuning coefficients (0 until read)
     call init_spn_arrays()              ! apply_sponge_tune: fluxes and averages for the _spn output
@@ -962,6 +971,9 @@ contains
     call wall_stamp('river init')
     call init_cdr(case_grdname)       ! CDR releases (passive list and columns final)
     call wall_stamp('cdr init')
+    ! passive_posdef_limit: the report's tracer names and CPU order, and the CPU's diff_on (a tracer tnu2 or sponge)
+    if (posdef_on .and. ntp > 0) call passive_limit_init([(passive_name(m_trc), m_trc = 1, ntp)], &
+         [(cpu_tracer_index(m_trc, .true.), m_trc = 1, ntp)], any(case_tnu2 /= 0.0_rp) .or. case_v_sponge_trc /= 0.0_rp)
     call init_cdr_lite()              ! CDR_LITE surface forcing (binds forcing series)
     call init_cflx_corr(marbl_on)     ! restore_dic_alk tracers (after init_cdr_lite sizes cdrl_psf)
     call wall_stamp('cdr_lite init')

@@ -21,6 +21,7 @@ module step_driver
   use step3d_t_mod, only: step3d_t
   use t3dmix_mod, only: t3dmix
   use passive_mod, only: ntp, passive_t3dmix, passive_exchange_mid
+  use passive_limit_mod, only: posdef_report_step
   use lmd_mod, only: lmd_vmix
   use frc_io, only: set_forces, frc_prefetch
   use fs_data, only: fs_bry_phase, fs_pot_phase
@@ -235,6 +236,7 @@ contains
     call dump_rim('after step3d_t')
     call t3dmix()
     if (ntp > 0) call passive_t3dmix()
+    if (ntp > 0) call posdef_report_step()    ! posdef_report: the CPU's report_posdef_limit, after t3dmix
     call dump_col_probe('after t3dmix', nnew)
     call rho_eos(nnew, 3)
     call step_mark('step3d_t')

@@ -131,7 +131,7 @@ module halo_mod
   public :: halo_fill_3d
   public :: halo_fill_3d_s
   public :: halo_fill_3d_t
-  public :: halo_fill_3d_tp
+  public :: halo_fill_3d_tp, halo_fill_rlim
   public :: halo_tp_start, halo_tp_mid, halo_tp_finish, tp_overlap_on
   public :: halo_fill_3d_w
   public :: halo_fill_3d_w_s
@@ -1231,6 +1231,122 @@ contains
       enddo
     enddo
   end subroutine tp_unpack_ns
+
+  ! ---- the positivity limiter's factor R (passive_limit_mod): one real(rp) slot of tp's shape, exchanged like
+  ! halo_fill_3d_tp does a tp slot (same buffers, same order). Ghost columns across a physical edge are never
+  ! written, so they keep the 1 they were allocated with.
+  subroutine rl_pack_ew(a, ntr, nk, h, i1, i2, j1, j2)
+    real(rp), WORK_ATTR intent(inout) :: a(ntr, 0:ntpcol, decomp%nz)
+    integer(ip), intent(in) :: ntr, nk, h, i1, i2, j1, j2
+    integer(ip) :: q, j, m, k, itr, nz
+    nz = nk / ntr
+    CUF_DO3
+    do k = 1, nz
+      do j = j1, j2
+        do q = 1, h * ntr
+          m = (q - 1) / ntr + 1
+          itr = q - (m - 1) * ntr
+          tew_slo(q, j, k) = a(itr, tpcol(i1 + m - 1, j), k)
+          tew_shi(q, j, k) = a(itr, tpcol(i2 - h + m, j), k)
+        enddo
+      enddo
+    enddo
+  end subroutine rl_pack_ew
+
+  subroutine rl_unpack_ew(a, ntr, nk, h, i1, i2, j1, j2)
+    real(rp), WORK_ATTR intent(inout) :: a(ntr, 0:ntpcol, decomp%nz)
+    integer(ip), intent(in) :: ntr, nk, h, i1, i2, j1, j2
+    integer(ip) :: q, j, m, k, itr, nz
+    logical :: w, e
+    nz = nk / ntr
+    w = (decomp%nbr_w /= NBR_NONE); e = (decomp%nbr_e /= NBR_NONE)
+    if (.not. (w .or. e)) return
+    CUF_DO3
+    do k = 1, nz
+      do j = j1, j2
+        do q = 1, h * ntr
+          m = (q - 1) / ntr + 1
+          itr = q - (m - 1) * ntr
+          if (w) then
+            if (tpcol(i1 - h + m - 1, j) > 0) a(itr, tpcol(i1 - h + m - 1, j), k) = tew_rlo(q, j, k)
+          endif
+          if (e) then
+            if (tpcol(i2 + m, j) > 0) a(itr, tpcol(i2 + m, j), k) = tew_rhi(q, j, k)
+          endif
+        enddo
+      enddo
+    enddo
+  end subroutine rl_unpack_ew
+
+  subroutine rl_pack_ns(a, ntr, nk, h, ilo, ihi, j1, j2)
+    real(rp), WORK_ATTR intent(inout) :: a(ntr, 0:ntpcol, decomp%nz)
+    integer(ip), intent(in) :: ntr, nk, h, ilo, ihi, j1, j2
+    integer(ip) :: q, i, m, k, itr, nz
+    nz = nk / ntr
+    CUF_DO3
+    do k = 1, nz
+      do i = ilo, ihi
+        do q = 1, h * ntr
+          m = (q - 1) / ntr + 1
+          itr = q - (m - 1) * ntr
+          tns_slo(q, i, k) = a(itr, tpcol(i, j1 + m - 1), k)
+          tns_shi(q, i, k) = a(itr, tpcol(i, j2 - h + m), k)
+        enddo
+      enddo
+    enddo
+  end subroutine rl_pack_ns
+
+  subroutine rl_unpack_ns(a, ntr, nk, h, ilo, ihi, j1, j2)
+    real(rp), WORK_ATTR intent(inout) :: a(ntr, 0:ntpcol, decomp%nz)
+    integer(ip), intent(in) :: ntr, nk, h, ilo, ihi, j1, j2
+    integer(ip) :: q, i, m, k, itr, nz
+    logical :: so, no
+    nz = nk / ntr
+    so = (decomp%nbr_s /= NBR_NONE); no = (decomp%nbr_n /= NBR_NONE)
+    if (.not. (so .or. no)) return
+    CUF_DO3
+    do k = 1, nz
+      do i = ilo, ihi
+        do q = 1, h * ntr
+          m = (q - 1) / ntr + 1
+          itr = q - (m - 1) * ntr
+          if (so) then
+            if (tpcol(i, j1 - h + m - 1) > 0) a(itr, tpcol(i, j1 - h + m - 1), k) = tns_rlo(q, i, k)
+          endif
+          if (no) then
+            if (tpcol(i, j2 + m) > 0) a(itr, tpcol(i, j2 + m), k) = tns_rhi(q, i, k)
+          endif
+        enddo
+      enddo
+    enddo
+  end subroutine rl_unpack_ns
+
+  subroutine halo_fill_rlim(a, ntr)
+    ! One blocking exchange of the limiter factor R(ntr, 0:ntpcol, nz); no pending tp exchange may be in flight
+    ! (the buffers are shared). The exchange has the width decomp%halo (2) of the tp buffers, although the
+    ! kernels read only +-1 and the CPU exchanges width 1: deliberate (shared buffers); its cost is to be
+    ! measured in the timing stage.
+    real(rp), WORK_ATTR intent(inout) :: a(ntr, 0:ntpcol, decomp%nz)
+    integer(ip), intent(in) :: ntr
+    integer(ip) :: h, nk, i1, i2, j1, j2, ilo, ihi
+    if (no_neighbors()) return
+    if (ntr <= 0) return
+    if (tp_pending /= 0) error stop 'halo_fill_rlim: a non-blocking all-tracer exchange is pending'
+    h = decomp%halo; nk = decomp%nz * ntr
+    call interior_bounds(STAGGER_RHO, i1, i2, j1, j2)
+    call tp_ensure_bufs(nk, ntr)
+    if (decomp%nbr_w /= NBR_NONE .or. decomp%nbr_e /= NBR_NONE) then
+      call rl_pack_ew(a, ntr, nk, h, i1, i2, j1, j2)
+      call deliver3(decomp%nbr_w, decomp%nbr_e, tew_slo, tew_shi, tew_rlo, tew_rhi)
+      call rl_unpack_ew(a, ntr, nk, h, i1, i2, j1, j2)
+    endif
+    if (decomp%nbr_s /= NBR_NONE .or. decomp%nbr_n /= NBR_NONE) then
+      ilo = i1 - h; ihi = i2 + h
+      call rl_pack_ns(a, ntr, nk, h, ilo, ihi, j1, j2)
+      call deliver3(decomp%nbr_s, decomp%nbr_n, tns_slo, tns_shi, tns_rlo, tns_rhi)
+      call rl_unpack_ns(a, ntr, nk, h, ilo, ihi, j1, j2)
+    endif
+  end subroutine halo_fill_rlim
 
   subroutine sync_work_stream()
 #ifdef USE_CUDA

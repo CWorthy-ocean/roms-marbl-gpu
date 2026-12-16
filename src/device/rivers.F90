@@ -44,7 +44,7 @@ module rivers_mod
   private
   public :: river_on, rivers_set_lists, rivers_set_record, rivers_copy_upper, rivers_set_weights
   public :: rivers_set_map
-  public :: rivers_ubar, rivers_uv, rivers_ts, rivers_tp, rivers_huv, rivers_duon
+  public :: rivers_ubar, rivers_uv, rivers_ts, rivers_tp, rivers_tp_ta, rivers_huv, rivers_duon
   public :: RIV_S2D, RIV_PRE, RIV_COR, RIV_S2DF, RIV_RNG
   ! for the fast-step override fused into step2d_mid's ubar/vbar kernel
   public :: rf_flx, riv_ufc, riv_vfc
@@ -446,24 +446,74 @@ contains
     geo_stage = sbit
   end subroutine rivers_ts
 
+  DEVICE_ATTR
+  function riv_face_tr(c, rw, f, c1, c2) result(t)
+    ! River tracer of face slot f of cell c for river-file row rw, at this stage's time, times 0.5 (exact); 0 for
+    ! a slot the cell does not have. riv_face_tr, riv_face_sg and riv_face_v are the parts of the face sum that
+    ! are the same at every level of the column: the callers load them once per (cell, tracer, chunk of levels)
+    ! and form the sum per level with riv_face_sum_k. (nvfortran rejects scalar intent(out) dummies of a device
+    ! routine called from a CUF kernel, hence one function per quantity.)
+    integer(ip), value :: c, rw, f
+    real(rp), value :: c1, c2
+    real(rp) :: t
+    integer(ip) :: r
+    t = 0.0_rp
+    if (f <= rc_n(c)) then
+      r = rc_r(f, c)
+      t = (c1 * rv_trc(rw, r, 1) + c2 * rv_trc(rw, r, 2)) * 0.5_rp
+    endif
+  end function riv_face_tr
+
+  DEVICE_ATTR
+  function riv_face_sg(c, f) result(g)
+    ! sign of face slot f of cell c; 0 for a slot the cell does not have
+    integer(ip), value :: c, f
+    real(rp) :: g
+    g = 0.0_rp
+    if (f <= rc_n(c)) g = rc_sg(f, c)
+  end function riv_face_sg
+
+  DEVICE_ATTR
+  function riv_face_v(c, f) result(v)
+    ! q/dep of face slot f of cell c; 0 for a slot the cell does not have
+    integer(ip), value :: c, f
+    real(rp) :: v
+    v = 0.0_rp
+    if (f <= rc_n(c)) v = rg_v(f, c)
+  end function riv_face_v
+
+  DEVICE_ATTR
+  function riv_face_sum_k(c, k, nm, t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4) result(s)
+    ! The river face sum of cell c at level k from riv_face_tr, riv_face_sg and riv_face_v: the sum over its
+    ! faces of sign * (tracer * h * q/dep), the product in the order of the per-level form, ((tr*0.5)*h)*v.
+    ! rivers_tp and rivers_tp_ta add dt*pm*pn*s (tp) or dt*pm*pn*s/hzx (Ta) to their field.
+    integer(ip), value :: c, k, nm
+    real(rp), value :: t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4
+    real(rp) :: s
+    s = 0.0_rp
+    s = s + g1 * (t1 * rg_h(1, c, k) * v1)
+    if (nm >= 2) s = s + g2 * (t2 * rg_h(2, c, k) * v2)
+    if (nm >= 3) s = s + g3 * (t3 * rg_h(3, c, k) * v3)
+    if (nm >= 4) s = s + g4 * (t4 * rg_h(4, c, k) * v4)
+  end function riv_face_sum_k
+
   subroutine rivers_tp(tp, ntr, sbit, n_new, dtp)
     ! As rivers_ts for the passive tracers in their column storage; passive
-    ! tracer itr takes row rv_map(itr) of the river data (the CPU's order).
+    ! tracer itp takes row rv_map(itp) of the river data (the CPU's order).
     ! One thread per (cell, tracer, chunk of levels), the tracers
     ! across the warp, so tp and rv_trc are read and written contiguously.
-    ! Everything but the layer thickness is the same at every level: the
-    ! river tracer at this stage's time (times 0.5, which is exact), the
-    ! sign and q/dep of each face are loaded once per chunk; the loop over
-    ! the chunk reads only rg_h (stored by this stage's rivers_ts) and tp.
-    ! The product keeps the order of the per-level form, ((tr*0.5)*h)*v.
+    ! Everything but the layer thickness is the same at every level: riv_face_tr, _sg and _v load the river tracer, sign
+    ! and q/dep of each face once per chunk; the loop over the chunk reads only rg_h (stored by this stage's
+    ! rivers_ts) and tp.
     integer(ip), intent(in) :: ntr
     real(pp), WORK_ATTR intent(inout) :: tp(ntr, 0:ntpcol, decomp%nz, 3)
     integer,     intent(in) :: sbit
     integer(ip), intent(in) :: n_new
     real(rp),    intent(in) :: dtp
-    integer(ip) :: c, k, kb, ic, jc, itr, n, nz, nn, col, nta, nm, r, kch, nkb, k0, k1, rw
+    integer(ip) :: c, k, kb, kch, nkb, k0, k1, ic, jc, itr, n, nz, nn, col, nta
     real(rp) :: c1, c2, dtl, dtpp, s
     real(rp) :: t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4
+    integer(ip) :: nm, rw
     if (nrc == 0 .or. ntr <= 0) return
     if (geo_stage /= sbit) error stop 'rivers_tp: no face geometry for this stage (rivers_ts runs first)'
     n = nrc; nz = decomp%nz; nn = n_new; dtl = dtp; nta = ntr
@@ -485,40 +535,70 @@ contains
           dtpp = dtl * pm(ic, jc) * pn(ic, jc)
           nm = rc_n(c)
           rw = rv_map(itr)
-          r = rc_r(1, c)
-          t1 = (c1 * rv_trc(rw, r, 1) + c2 * rv_trc(rw, r, 2)) * 0.5_rp
-          g1 = rc_sg(1, c); v1 = rg_v(1, c)
-          t2 = 0.0_rp; g2 = 0.0_rp; v2 = 0.0_rp
-          t3 = 0.0_rp; g3 = 0.0_rp; v3 = 0.0_rp
-          t4 = 0.0_rp; g4 = 0.0_rp; v4 = 0.0_rp
-          if (nm >= 2) then
-            r = rc_r(2, c)
-            t2 = (c1 * rv_trc(rw, r, 1) + c2 * rv_trc(rw, r, 2)) * 0.5_rp
-            g2 = rc_sg(2, c); v2 = rg_v(2, c)
-          endif
-          if (nm >= 3) then
-            r = rc_r(3, c)
-            t3 = (c1 * rv_trc(rw, r, 1) + c2 * rv_trc(rw, r, 2)) * 0.5_rp
-            g3 = rc_sg(3, c); v3 = rg_v(3, c)
-          endif
-          if (nm >= 4) then
-            r = rc_r(4, c)
-            t4 = (c1 * rv_trc(rw, r, 1) + c2 * rv_trc(rw, r, 2)) * 0.5_rp
-            g4 = rc_sg(4, c); v4 = rg_v(4, c)
-          endif
+          t1 = riv_face_tr(c, rw, 1, c1, c2); t2 = riv_face_tr(c, rw, 2, c1, c2)
+          t3 = riv_face_tr(c, rw, 3, c1, c2); t4 = riv_face_tr(c, rw, 4, c1, c2)
+          g1 = riv_face_sg(c, 1); g2 = riv_face_sg(c, 2); g3 = riv_face_sg(c, 3); g4 = riv_face_sg(c, 4)
+          v1 = riv_face_v(c, 1); v2 = riv_face_v(c, 2); v3 = riv_face_v(c, 3); v4 = riv_face_v(c, 4)
           k0 = (kb - 1) * kch + 1; k1 = min(kb * kch, nz)
           do k = k0, k1
-            s = 0.0_rp
-            s = s + g1 * (t1 * rg_h(1, c, k) * v1)
-            if (nm >= 2) s = s + g2 * (t2 * rg_h(2, c, k) * v2)
-            if (nm >= 3) s = s + g3 * (t3 * rg_h(3, c, k) * v3)
-            if (nm >= 4) s = s + g4 * (t4 * rg_h(4, c, k) * v4)
+            s = riv_face_sum_k(c, k, nm, t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4)
             tp(itr, col, k, nn) = real(real(tp(itr, col, k, nn), rp) + dtpp * s, pp)
           enddo
         enddo
       enddo
     enddo
   end subroutine rivers_tp
+
+  subroutine rivers_tp_ta(ta, hzx_, ntr, sbit, dtp)
+    ! The river input into the donor-cell field Ta of the MPDATA corrector (mpdata_mod). The CPU's first-order
+    ! step (mpdata_donor) divides the content minus the flux divergence, river faces included, by hzx, so Ta
+    ! carries the river water; the limiter's content and tp(nnew) do not (rivers_tp adds the input to tp(nnew)
+    ! after the update). Same face sum as rivers_tp; Ta gets dt*pm*pn*s/hzx added after the donor kernel, which
+    ! differs from the CPU's single expression in rounding only. Same stage as rivers_tp (face geometry from
+    ! rivers_ts).
+    integer(ip), intent(in) :: ntr
+    real(rp), WORK_ATTR intent(inout) :: ta(ntr, 0:ntpcol, decomp%nz)
+    real(rp), WORK_ATTR intent(in) :: hzx_(decomp%is:decomp%ie, decomp%js:decomp%je, decomp%nz)
+    integer,     intent(in) :: sbit
+    real(rp),    intent(in) :: dtp
+    integer(ip) :: c, k, kb, kch, nkb, k0, k1, ic, jc, itr, n, nz, col, nta
+    real(rp) :: c1, c2, dtl, dtpp, s
+    real(rp) :: t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4
+    integer(ip) :: nm, rw
+    if (nrc == 0 .or. ntr <= 0) return
+    if (geo_stage /= sbit) error stop 'rivers_tp_ta: no face geometry for this stage (rivers_ts runs first)'
+    n = nrc; nz = decomp%nz; dtl = dtp; nta = ntr
+    kch = (nz + RIV_NKB - 1) / RIV_NKB; nkb = (nz + kch - 1) / kch
+    if (sbit == RIV_PRE) then
+      c1 = w_pre(1); c2 = w_pre(2)
+    else
+      c1 = w_cor(1); c2 = w_cor(2)
+    endif
+#ifdef USE_CUDA
+    !$cuf kernel do(3) <<<*, (32, 4, 1), 0, work_stream>>>
+#endif
+    do kb = 1, nkb
+      do c = 1, n
+        do itr = 1, nta
+          col = rc_col(c)
+          if (col == 0) cycle
+          ic = rc_i(c); jc = rc_j(c)
+          dtpp = dtl * pm(ic, jc) * pn(ic, jc)
+          nm = rc_n(c)
+          rw = rv_map(itr)
+          t1 = riv_face_tr(c, rw, 1, c1, c2); t2 = riv_face_tr(c, rw, 2, c1, c2)
+          t3 = riv_face_tr(c, rw, 3, c1, c2); t4 = riv_face_tr(c, rw, 4, c1, c2)
+          g1 = riv_face_sg(c, 1); g2 = riv_face_sg(c, 2); g3 = riv_face_sg(c, 3); g4 = riv_face_sg(c, 4)
+          v1 = riv_face_v(c, 1); v2 = riv_face_v(c, 2); v3 = riv_face_v(c, 3); v4 = riv_face_v(c, 4)
+          k0 = (kb - 1) * kch + 1; k1 = min(kb * kch, nz)
+          do k = k0, k1
+            s = riv_face_sum_k(c, k, nm, t1, t2, t3, t4, g1, g2, g3, g4, v1, v2, v3, v4)
+            ta(itr, col, k) = ta(itr, col, k) + dtpp * s / hzx_(ic, jc, k)
+          enddo
+        enddo
+      enddo
+    enddo
+  end subroutine rivers_tp_ta
 
   subroutine rivers_fs_map(mu, mv)
     ! Implicit free surface (implicit_fs.F90): the face index of every
