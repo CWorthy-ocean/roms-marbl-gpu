@@ -532,15 +532,14 @@ v0.1.2-beta, bit for bit.
   and the u and v points around it for any velocity. Valid points are
   unchanged bit for bit.
 - The optional group `&tracer_advection_settings` of UCLA ROMS
-  (CWorthy-ocean/ucla-roms#568) is read, with its 13 keys, defaults and
+  (CWorthy-ocean/ucla-roms#568) is read, with its 8 keys, defaults and
   start-up checks, so one namelist runs on both models. The defaults, `'u3'`
-  and `'default'` run as before. `ts_vertical` / `bgc_vertical` `'c4'` runs:
-  thickness-aware C4 in the corrector as well as the predictor, with no
+  and `'default'` run as before. `active_vertical` / `passive_vertical`
+  `'c4'` runs: thickness-aware C4 in the corrector as well as the predictor, with no
   upwind diffusion. The other settings are not implemented yet and stop at
-  start-up naming the key: `ts_horizontal` / `bgc_horizontal` `'hsimt'` or
-  `'mpdata'`, and `bgc_posdef_limit`, `posdef_report`, `posdef_output_3d` or
-  `wimp_output_3d` = `.true.`. `'spline'` stops because the GPU has no
-  parabolic splines.
+  start-up naming the key: `active_horizontal` / `passive_horizontal` `'hsimt'`
+  or `'mpdata'`, and `passive_posdef_limit` or `posdef_report` = `.true.`.
+  `'spline'` stops because the GPU has no parabolic splines.
 
 ## Numerics
 

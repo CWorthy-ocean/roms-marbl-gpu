@@ -13,7 +13,7 @@ module case_io
   use frc_io, only: read_forcing_namelist, init_forcing, set_forces, close_frc_cache, init_cflx_corr
   use bry_io, only: init_bry, set_bry_all, read_boundary_namelist
   use cpu_only_groups, only: read_cpu_only_groups
-  use tracer_adv_nml, only: read_tracer_adv_namelist, init_posdef_output_tracers
+  use tracer_adv_nml, only: read_tracer_adv_namelist
   use tide_io, only: read_tide_namelist, init_tides, set_tides
   use river_io, only: read_river_namelist, init_rivers, set_rivers
   use cdr_io, only: read_cdr_namelist, init_cdr, set_cdr_pred
@@ -962,7 +962,6 @@ contains
     call wall_stamp('river init')
     call init_cdr(case_grdname)       ! CDR releases (passive list and columns final)
     call wall_stamp('cdr init')
-    call init_posdef_output_tracers([(passive_name(m_trc), m_trc = 1, ntp)])   ! tracer list final
     call init_cdr_lite()              ! CDR_LITE surface forcing (binds forcing series)
     call init_cflx_corr(marbl_on)     ! restore_dic_alk tracers (after init_cdr_lite sizes cdrl_psf)
     call wall_stamp('cdr_lite init')
