@@ -82,17 +82,18 @@ module marbl_interior_mod
   real(rp), WORK_ATTR allocatable, public :: it_diag(:,:,:,:)   ! (i,j,k,ND_IT)
   integer(ip), WORK_ATTR allocatable, public :: it_err(:,:)     ! per column: solver failures
   ! marbl_tendency_limit 'cell' (level_step with lsave = 2): per level the particle
-  ! fluxes into the level and their remineralization, N fixation, denitrification and
-  ! dust remineralization (it_x, indices NXQ below), per column the burial terms
+  ! fluxes into the level, their remineralization and production, N fixation, denitrification and
+  ! dust remineralization (it_x, indices NXQ below; the slots are listed below), per column the burial terms
   ! (it_b, indices NBQ below). MARBL's interior diagnostics of those names. Per wet column c.
   real(rp), WORK_ATTR allocatable, public :: it_x(:,:,:)        ! (c,k,NXQ)
   real(rp), WORK_ATTR allocatable, public :: it_b(:,:)          ! (c,NBQ)
   ! it_x: 1-6 POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron _FLUX_IN; 7-12 their *_REMIN
   ! (POC and POP: the DIC and DOCr, or PO4 and DOPr, parts added); 13 Nfix (total),
-  ! 14 DENITRIF, 15 dust_REMIN
+  ! 14 DENITRIF, 15 dust_REMIN; 16-20 POC_PROD, POP_PROD, CaCO3_PROD, CaCO3_ALT_CO2_PROD,
+  ! SiO2_PROD (MARBL stores the same value for CaCO3_ALT_CO2_PROD as for CaCO3_PROD)
   ! it_b: 1-6 pocToSed, popToSed, calcToSed, calcToSed_ALT_CO2, bsiToSed, pfeToSed;
   ! 7 ponToSed; 8 SedDenitrif
-  integer(ip), parameter, public :: NXQ = 15, NBQ = 8
+  integer(ip), parameter, public :: NXQ = 20, NBQ = 8
   ! the pools are in the order POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron: it_x(.., IX_FLUX + pool)
   integer(ip), parameter, public :: IX_FLUX = 0, IX_REMIN = 6
   integer(ip), parameter, public :: IX_POC_IN = 1, IX_POP_IN = 2, IX_CAC_IN = 3, IX_CACA_IN = 4
@@ -100,6 +101,7 @@ module marbl_interior_mod
   integer(ip), parameter, public :: IX_POC_REMIN = 7, IX_POP_REMIN = 8, IX_CAC_REMIN = 9
   integer(ip), parameter, public :: IX_CACA_REMIN = 10, IX_SIO_REMIN = 11, IX_FE_REMIN = 12
   integer(ip), parameter, public :: IX_NFIX = 13, IX_DENIT = 14, IX_DUST_REMIN = 15
+  integer(ip), parameter, public :: IX_PROD = 15   ! it_x(.., IX_PROD + pool), pools 1-5 (P_iron has none)
   integer(ip), parameter, public :: IB_POC = 1, IB_POP = 2, IB_CAC = 3, IB_CACA = 4, IB_SIO = 5, IB_FE = 6
   integer(ip), parameter, public :: IB_PON = 7, IB_SEDDEN = 8
 
@@ -1300,7 +1302,7 @@ contains
     endif
 
     !--- marbl_tendency_limit 'cell' (lsave = 2): the diagnostics of the same names the CPU's
-    ! marbldrv_cell_scale_conservative reads. FLUX_IN is the flux into the level (st before the
+    ! tl_cell_scale reads. FLUX_IN is the flux into the level (st before the
     ! update below); REMIN as MARBL's store_diagnostics_particulates stores it; the burial terms
     ! are the bottom level's.
     if (lsave == 2) then
@@ -1324,6 +1326,13 @@ contains
       enddo
       it_x(c, kk, IX_DENIT) = denitrif
       it_x(c, kk, IX_DUST_REMIN) = dst_remin
+      ! the *_PROD diagnostics: MARBL's POC%prod, POP%prod (after its clamp at zero), P_CaCO3%prod,
+      ! P_CaCO3_ALT_CO2%prod (= P_CaCO3%prod) and P_SiO2%prod
+      it_x(c, kk, IX_PROD + 1) = POC_prod
+      it_x(c, kk, IX_PROD + 2) = POP_prod
+      it_x(c, kk, IX_PROD + 3) = cac_prod
+      it_x(c, kk, IX_PROD + 4) = cac_prod
+      it_x(c, kk, IX_PROD + 5) = sio_prod
       if (k == kmt) then
         it_b(c, IB_POC) = poc_sed; it_b(c, IB_POP) = pop_sed
         it_b(c, IB_CAC) = cac_sed; it_b(c, IB_CACA) = caca_sed

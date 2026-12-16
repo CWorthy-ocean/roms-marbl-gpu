@@ -140,7 +140,7 @@ contains
     ! positivity scaling of MARBL's interior tendencies (ucla-roms #569)
     call marbl_tendency_limit_set(marbl_tendency_limit, ok)
     if (.not. ok) then
-      write(*,'(a)') "ERROR: marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got '"// &
+      write(*,'(a)') "ERROR: marbl_tendency_limit must be 'none', 'count' or 'cell', got '"// &
            trim(marbl_tendency_limit)//"'"
       error stop 'read_marbl_namelist: marbl_tendency_limit'
     endif

@@ -272,8 +272,8 @@ v0.1.2-beta, bit for bit.
   `&lateral_visc_settings` (`visc2`), `&tracer_diff2` (`tnu2`) and
   `&gamma2_settings` (`gamma2`) are keys of the optional
   `&horizontal_mixing_settings`. `Tools-Roms/convert_cppdefs.py
-  --namelist-only` converts a namelist. `code_check_mode` is read and not
-  used.
+  --namelist-only` converts a namelist. `code_check_mode` is used only for
+  the extra report lines of `marbl_tendency_limit = 'cell'`.
 - Namelist: `wrt_avg_temp` and `wrt_avg_salt` default to `.true.`, and
   `wrt_temp` and `wrt_salt` stay `.true.` as in v0.1.3-beta (ucla-roms 0.17's
   defaults): temperature and salinity are in the history and the averages
@@ -535,15 +535,22 @@ v0.1.2-beta, bit for bit.
   marbl_tendency_limit`, CWorthy-ocean/ucla-roms#569): `'none'` (default)
   applies MARBL's interior tendencies as before, bit for bit. `'count'` also
   logs, once a model day and after the run's last MARBL call, the cells where
-  they would make a tracer negative; `'column'` scales a column's tendencies
-  by its smallest factor; `'cell'` scales each cell by its own factor and
-  takes the export a scaled cell no longer makes out of the remineralization
-  below it, conserving the column's C, N, P, Si, Fe and alkalinity. The other
-  modes keep the column's tendencies (and 'cell' the particle fluxes) in extra
-  device arrays until the column is limited: 8 bytes per wet column, level
-  and MARBL tracer, and for 'cell' 21 doubles more per wet column and level.
+  they would make a tracer negative; `'cell'` scales each cell by its own
+  factor and takes the export a scaled cell no longer makes out of the
+  remineralization below it (each cell above the bottom takes out the share
+  `remin*dz/(flux_in + max(0, prod)*dz/2)` of the arriving flux, with the
+  pool's own production; for P_iron it is `remin*dz/flux_in` times POC's ratio
+  of the two estimates), conserving the column's C, N, P, Si, Fe and
+  alkalinity. With `code_check_mode` in `&time_stepping`, `'cell'` also logs
+  the export taken out, the tracer-cells negative after the MARBL update, the
+  bottom-cell remineralization kept unscaled, the POC no longer buried with the
+  corrections passed down, and the POC taken out above the bottom cell. The
+  other modes keep the column's tendencies (and 'cell' the particle fluxes,
+  remineralization and production) in extra device
+  arrays until the column is limited: 8 bytes per wet column, level and MARBL
+  tracer, and for 'cell' 26 doubles more per wet column and level.
   On MiniPac at 2x2 (32 MARBL tracers, 77 % of the columns wet, the default
-  wet-balanced tiles) that is about 1.1 GB per GPU, 1.8 GB with 'cell';
+  wet-balanced tiles) that is about 1.1 GB per GPU, 2.1 GB with 'cell';
   `'none'` allocates nothing.
 
 ## Numerics

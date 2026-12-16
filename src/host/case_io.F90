@@ -679,8 +679,9 @@ contains
   subroutine read_time_stepping(unit, dt_in, ndtfast_in, ntimes_in, ninfo, reference_date)
     ! Required group &time_stepping; dt and ntimes have no default, ndtfast
     ! none with the split free surface (checked once &implicit_fs is read).
-    ! reference_date goes to his_io (set_reference_date); code_check_mode only
-    ! formats the CPU's stdout diagnostics, so it is read and not used.
+    ! reference_date goes to his_io (set_reference_date); code_check_mode is
+    ! read straight into time_state: the GPU uses it only for the extra report
+    ! lines of marbl_tendency_limit = 'cell'.
     integer, intent(in) :: unit
     real(rp), intent(inout) :: dt_in
     integer(ip), intent(inout) :: ndtfast_in, ntimes_in, ninfo
@@ -689,7 +690,6 @@ contains
     character(len=512) :: msg
     real(rp) :: dt
     integer(ip) :: ndtfast, ntimes
-    logical :: code_check_mode
     namelist /time_stepping/ dt, ndtfast, ntimes, ninfo, reference_date, code_check_mode
     dt = dt_in; ndtfast = ndtfast_in; ntimes = ntimes_in
     reference_date = (/2000, 1, 1/)
