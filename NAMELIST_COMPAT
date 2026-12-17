@@ -192,6 +192,12 @@
 # in the file of the record read last; otherwise the run stops. No effect
 # with flux forcing.
 #
+# &surf_frc_settings bulk_tair_height, bulk_qair_height (after v0.1.3-beta;
+# UCLA ROMS PR #570): the heights (m, default 2, must be between 0.5 and 100,
+# else the run stops) of the input air temperature and humidity in the COARE
+# bulk formulae. The wind is fixed at 10 m. Unused without bulk forcing, but
+# still checked, as in UCLA ROMS.
+#
 # Passive tracers in history files: &ts_output_settings wrt_passive (default
 # .true.), as UCLA ROMS after 0.16.0, puts the generic passive and CDR_LITE
 # tracers in _his. It replaces write_passive in the GPU-only group
