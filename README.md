@@ -644,6 +644,20 @@ v0.1.2-beta, bit for bit.
   On MiniPac at 2x2 (32 MARBL tracers, 77 % of the columns wet, the default
   wet-balanced tiles) that is about 1.1 GB per GPU, 2.1 GB with 'cell';
   `'none'` allocates nothing.
+- A MARBL settings file in cgs units stops the run at start-up, as in UCLA ROMS
+  (CWorthy-ocean/ucla-roms#572): after MARBL's init, any of `parm_POC_diss`,
+  `parm_SiO2_diss`, `parm_CaCO3_diss`, `particulate_flux_ref_depth`,
+  `caco3_bury_thres_depth`, `parm_scalelen_z(1)` and `parm_scalelen_z(4)` far
+  above its mks value (limits 2000, 13000, 10000, 6000, 60000, 2000 and 20000 m)
+  stops the run with a message naming each setting over its limit and saying to
+  regenerate the file with `MARBL_generate_settings_file.py -u mks`. The GPU
+  starts MARBL in mks and MARBL uses the file's values as given, so a cgs file,
+  such as the one `MARBL_generate_settings_file.py` writes by default or
+  C-Star's Forge template before it is converted, gave lengths 100 times too
+  long (and Fe scavenging and desorption rates 100 times too small). Runs with
+  `marbl_config_file = ""` are unchanged. The GPU does not compute MARBL's
+  reference-depth flux diagnostics, so UCLA ROMS's rename of `*_FLUX_10000m` to
+  `*_FLUX_100m` does not apply.
 
 ## Numerics
 

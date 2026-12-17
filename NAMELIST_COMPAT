@@ -99,6 +99,13 @@
 #     (before, the GPU ran MARBL with its default settings); "" runs MARBL
 #     with its defaults, as UCLA ROMS. The path is relative to the
 #     namelist file.
+#     marbl_config_file: the settings file must be in mks units (ROMS and the
+#     GPU start MARBL in mks and MARBL uses the file's values as given). The
+#     GPU stops at start-up, as UCLA ROMS (ucla-roms#572), if parm_POC_diss,
+#     parm_SiO2_diss, parm_CaCO3_diss, particulate_flux_ref_depth,
+#     caco3_bury_thres_depth, parm_scalelen_z(1) or parm_scalelen_z(4) is far
+#     above its mks value, which means a file in cgs units; regenerate it with
+#     MARBL_generate_settings_file.py -u mks.
 #
 # &nhmg_settings nhmg = .true. stops the run at start-up: roms_gpu has no
 # non-hydrostatic solver (a run-time switch in UCLA ROMS; before, NHMG was a
