@@ -139,6 +139,23 @@ contains
     character(len=256) :: line
     integer :: unit, ios, idx, m
     logical :: verb, exists
+    ! Largest plausible values (m) of MARBL's length settings: about 20 times the
+    ! mks default, and 5 times below the cgs value (100 times the default).
+    ! The one exception is particulate_flux_ref_depth (6000 m, 60 times its mks
+    ! default and only 1.7 times below its cgs value 1e4): it only sets the depth
+    ! of MARBL's reference flux diagnostics, so deep sediment-trap depths must
+    ! run, and its cgs value still stops
+    integer, parameter :: n_len = 7
+    character(len=32), parameter :: len_name(n_len) = [character(len=32) :: &
+         'parm_POC_diss', 'parm_SiO2_diss', 'parm_CaCO3_diss', &
+         'particulate_flux_ref_depth', 'caco3_bury_thres_depth', &
+         'parm_scalelen_z(1)', 'parm_scalelen_z(4)']
+    real(r8), parameter :: len_max(n_len) = [ &
+         2000.0_r8, 13000.0_r8, 10000.0_r8, 6000.0_r8, 60000.0_r8, 2000.0_r8, &
+         20000.0_r8]
+    real(r8) :: len_val
+    character(len=400) :: len_bad
+    integer :: ilen
     ! mks unit system (the ROMS driver initialises MARBL with 'mks')
     real(rp), parameter :: mass2g = 1.0e3_rp, mass2kg = 1.0_rp, m2len = 1.0_rp, &
                            mol_prefix = 1.0e3_rp, len2m = 1.0_rp, cm2len = 0.01_rp
@@ -181,6 +198,32 @@ contains
     endif
     if (verb) call marbl_host_print_log()
     call mi%StatusLog%erase()
+
+    ! Stop on a settings file in cgs units. MARBL runs in mks here and takes
+    ! the file's values as given, so a cgs file (the default of
+    ! MARBL_generate_settings_file.py) makes its lengths 100 times too long,
+    ! e.g. parm_POC_diss is 100 m in mks and 1e4 (cm) in cgs. Check all the
+    ! lengths: a file with only some of them converted must stop too. The
+    ! iron rates are not checked: they are tuned.
+    len_bad = ''
+    do ilen = 1, n_len
+      call mi%get_setting(trim(len_name(ilen)), len_val)
+      if (mi%StatusLog%labort_marbl) then
+        call marbl_host_print_log()
+        error stop 'marbl_host_init: cannot read a MARBL length setting'
+      endif
+      if (len_val > len_max(ilen)) then
+        write(len_bad(len_trim(len_bad)+1:), '(3a,es10.3,a,f7.0,a)') &
+             ' ', trim(len_name(ilen)), ' = ', len_val, ' (limit ', len_max(ilen), ' m);'
+      endif
+    enddo
+    if (len_trim(len_bad) > 0) then
+      write(*,'(5a)') 'MARBL settings over the limit for mks:', trim(len_bad), &
+           ' the MARBL settings file ', trim(config_file), &
+           ' is probably in cgs units, but ROMS runs MARBL in mks. Regenerate it with'// &
+           ' $MARBL_ROOT/MARBL_tools/MARBL_generate_settings_file.py -u mks'
+      error stop 'marbl_host_init: MARBL settings file in cgs units'
+    endif
 
     nt_marbl = size(mi%tracer_metadata)
     allocate(marbl_tracer_names(nt_marbl), marbl_tracer_units(nt_marbl), marbl_tracer_lnames(nt_marbl))
