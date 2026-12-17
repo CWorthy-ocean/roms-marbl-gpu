@@ -595,6 +595,13 @@ v0.1.2-beta, bit for bit.
   19.5 and 23.2 GB with the three MPDATA settings (start-up print 11.6, 11.6
   and 16.8 GB).
   `'spline'` stops because the GPU has no parabolic splines.
+- The optional key `lmd_vsmooth` of UCLA ROMS (CWorthy-ocean/ucla-roms#571)
+  in `&vertical_mixing_settings` (default `.true.`) is read. `.false.`
+  switches off the vertical 1-2-1 smoothing of the interior viscosity and
+  diffusivities: the background `akv_bak` and `akt_bak` is added once and
+  the levels are not mixed with their neighbours. The horizontal smoothing of
+  the Richardson number is unchanged. The default is bit for bit the
+  previous results.
 - Results change: `omega` sizes the predictor's split of the vertical
   velocity into an explicit and an implicit part for the step the
   predictor takes, `(1 - AM3_crv) dt` = 5/6 `dt` (`lf_am3_weights`),
@@ -651,8 +658,8 @@ use with MARBL; other CPU options are not available. In ROMS terms:
 - Split-explicit barotropic mode (FB AB3-AM4) with the `weight(1:2,1:nfast)` filter, or the implicit free surface (`&implicit_fs`)
 - Thickness-aware C4 predictor / U3 corrector vertical advection
 - UPSTREAM_TS horizontal tracer advection; `&numerics_settings upstream_ts_land_curv` (default `.false.`, as UCLA ROMS) drops the curvature term at faces next to land
-- LMD94 interior mixing and KPP surface and bottom boundary layers (SMOOTH_RIG, INT_AT_RHO_POINTS, SMOOTH_HBL, Jwt=1): `&vertical_mixing_settings` `vmix_scheme = 'lmd'`, `lmd_kpp`, `lmd_bkpp`, `lmd_nonlocal`, `lmd_rimix` at their default `.true.`
-- Not available (the run stops): NHMG, isoneutral advection (`adv_isoneutral`), parabolic splines (`parabolic_splines`), the linear equation of state (`eos = 'linear'`), any LMD setting turned off, convective mixing (`lmd_convec`), `spherical`, `curvgrid`, `uv_adv` or `uv_cor` turned off
+- LMD94 interior mixing and KPP surface and bottom boundary layers (SMOOTH_RIG, INT_AT_RHO_POINTS, SMOOTH_HBL, Jwt=1): `&vertical_mixing_settings` `vmix_scheme = 'lmd'`, `lmd_kpp`, `lmd_bkpp`, `lmd_nonlocal`, `lmd_rimix` at their default `.true.`; `lmd_vsmooth` (default `.true.`) may be `.false.`
+- Not available (the run stops): NHMG, isoneutral advection (`adv_isoneutral`), parabolic splines (`parabolic_splines`), the linear equation of state (`eos = 'linear'`), `lmd_kpp`, `lmd_bkpp`, `lmd_nonlocal` or `lmd_rimix` turned off, convective mixing (`lmd_convec`), `spherical`, `curvgrid`, `uv_adv` or `uv_cor` turned off
 
 ## Validation
 

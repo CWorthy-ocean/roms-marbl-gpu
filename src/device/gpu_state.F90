@@ -71,6 +71,7 @@ module gpu_state
   real(rp), public :: rdrg2 = 0.0_rp
   logical,  public :: linear_drag_on = .false.   ! &bottom_drag_settings linear_drag
   logical,  public :: land_curv_on = .false.     ! &numerics_settings upstream_ts_land_curv
+  logical,  public :: lmd_vsmooth_on = .true.    ! &vertical_mixing_settings lmd_vsmooth
   real(rp), public :: visc2 = 0.0_rp
   real(rp), public :: akv_bak = 0.0_rp
   real(rp), public :: akt_bak(2) = 0.0_rp

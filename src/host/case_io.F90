@@ -761,10 +761,11 @@ contains
     real(rp) :: akt_bak(nml_ntrc_max), tnu2(nml_ntrc_max)
     logical :: linear_drag
     character(len=16) :: vmix_scheme
-    logical :: lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    logical :: lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec, lmd_vsmooth
     namelist /bottom_drag_settings/ rdrg, rdrg2, zob, linear_drag
     namelist /vertical_mixing_settings/ akv_bak, akt_bak, vmix_scheme, &
-                                        lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+                                        lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec, &
+                                        lmd_vsmooth
     real(rp) :: gamma2
     namelist /horizontal_mixing_settings/ visc2, tnu2, gamma2
     rdrg = rdrg_in; rdrg2 = rdrg2_in; zob = zob_in
@@ -776,10 +777,12 @@ contains
     ! The LMD settings of UCLA ROMS (vmix_scheme and lmd_*), with its
     ! defaults: the GPU has vmix_scheme = 'lmd' with KPP surface and bottom
     ! boundary layers, the nonlocal flux and Ri mixing (lmd.F90), and no
-    ! convective mixing.
+    ! convective mixing. lmd_vsmooth switches the vertical 1-2-1 smoothing of
+    ! the interior mixing (lmd.F90).
     vmix_scheme = 'lmd'
     lmd_kpp = .true.; lmd_bkpp = .true.
     lmd_nonlocal = .true.; lmd_rimix = .true.; lmd_convec = .false.
+    lmd_vsmooth = .true.
     rewind(unit); read(unit, nml=bottom_drag_settings, iostat=ios, iomsg=msg)
     call nml_stop_required(ios, msg, 'BOTTOM_DRAG_SETTINGS')
     call nml_require_real('BOTTOM_DRAG_SETTINGS', 'rdrg', rdrg)
@@ -812,6 +815,7 @@ contains
       error stop 'horizontal_mixing_settings: only gamma2 = 1 (free slip) is supported'
     zob_in = zob; rdrg_in = rdrg; rdrg2_in = rdrg2; visc2_in = visc2
     linear_drag_on = linear_drag
+    lmd_vsmooth_on = lmd_vsmooth
     akv_bak_in = akv_bak; akt_bak_in = akt_bak(1:2)
     case_tnu2 = tnu2
   end subroutine read_optional_scalars
