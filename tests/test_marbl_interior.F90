@@ -234,7 +234,10 @@ program test_marbl_interior
       ii = mod(n - 1, nside) + 1; jj = (n - 1) / nside + 1
       do k = 1, nz
         kk = nz - k + 1
-        prt_tend(:, k, n) = it_tend(ii, jj, kk, 1:ntr)
+        ! it_tend is per wet column of gpu_state's wet list. Stale: this test predates the
+        ! wet list and the tp column layout (tr is still (ntr, i, j, k, slot)) and does not
+        ! build either.
+        prt_tend(:, k, n) = it_tend(n, kk, 1:ntr)
         prt_diag(:, k, n) = it_diag(ii, jj, kk, :)
         prt_ph(k, n) = it_ph(ii, jj, kk)
         prt_pha(k, n) = it_pha(ii, jj, kk)

@@ -81,7 +81,7 @@ MARBL_OBJS = $(addprefix $(GPUDIR)/marbl/,$(addsuffix .o,$(MARBL_NAMES)))
 # cross-file inlining in the main command.
 SRC_MARBL_HOST = src/host/marbl_host.F90
 # Device MARBL kernels (part of the main command).
-SRC_MARBL_DEV  = src/device/marbl_sflux.F90 src/device/marbl_interior.F90
+SRC_MARBL_DEV  = src/device/marbl_sflux.F90 src/device/marbl_interior.F90 src/device/marbl_tendency_limit.F90
 
 .PHONY: all host tests gpu clean run
 
