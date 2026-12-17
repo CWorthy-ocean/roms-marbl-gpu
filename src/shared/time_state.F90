@@ -17,6 +17,8 @@ module time_state
   integer(ip), public :: ntimes = 0
   ! Step diagnostics (coupling, max |u|, Akv, hbls) every ninfo_steps steps.
   integer(ip), public :: ninfo_steps = 1
+  ! code_check_mode of &time_stepping: only marbl_tendency_limit = 'cell' uses it (extra report lines).
+  logical, public :: code_check_mode = .false.
   integer(ip), public :: nt = 2          ! temp, salt in v1; grow later
 
   real(rp), public :: dt = 100.0_rp
