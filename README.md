@@ -609,6 +609,13 @@ v0.1.2-beta, bit for bit.
   MiniPac at `dt` = 900 s the GPU differed from UCLA ROMS `main` by
   0.13 degC in temperature after one step, and with the change it
   agrees with it to rounding.
+- Bulk-forcing heights (`&surf_frc_settings bulk_tair_height`,
+  `bulk_qair_height`), as in UCLA ROMS (CWorthy-ocean/ucla-roms#570): the
+  height in m of the input air temperature and humidity in the COARE bulk
+  formulae. The default is 2 for both (ERA5 and CONUS404 forcing from
+  roms-tools); set 10 for forcing at 10 m, which reproduces the earlier
+  results bit for bit. Each must be between 0.5 and 100, else the run stops.
+  `uwnd` and `vwnd` are 10 m winds.
 
 ## Numerics
 
