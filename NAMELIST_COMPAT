@@ -295,6 +295,11 @@
 # has 'lmd'; 'background' and 'analytical' stop the run. lmd_kpp, lmd_bkpp,
 # lmd_nonlocal, lmd_rimix (default .true.) and lmd_convec (default .false.)
 # are read as UCLA ROMS; the GPU runs the defaults and any other value stops.
+# lmd_vsmooth (default .true.; UCLA ROMS #571) is read and runs either way:
+# .false. switches off the vertical 1-2-1 smoothing of the interior mixing.
+# The GPU has no start-up print of the LMD settings and no settings record in
+# its output, and vmix_scheme /= 'lmd' stops the run, so the CPU's "not used"
+# handling of the key does not arise.
 #
 # Salinity and MPI masking, as UCLA ROMS after 0.16.0 (there they replace
 # the cpp keys SALINITY and MPI_MASKING): &param_settings salinity (default

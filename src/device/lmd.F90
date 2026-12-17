@@ -113,7 +113,7 @@ contains
 
   subroutine lmd_interior(tind)
     integer(ip), intent(in) :: tind
-    integer(ip) :: i, j, k, nx, ny, nz, tid, lim
+    integer(ip) :: i, j, k, nx, ny, nz, tid, lim, vsm
     real(rp) :: cff, dudz, dvdz, nu, mult
     real(rp) :: akv_loc, akt_t, akt_s, pv, pt, ps, tv, tt, ts
 
@@ -124,6 +124,7 @@ contains
     akv_loc = akv_bak
     akt_t = akt_bak(itemp)
     akt_s = akt_bak(isalt)
+    vsm = merge(1_ip, 0_ip, lmd_vsmooth_on)
 
     ! Probe-step path. SMOOTH_RIG: isotropic smooth between levels of the
     ! exchanged col_dc (lmd_kpp); each stage runs for all levels at once.
@@ -154,17 +155,26 @@ contains
         col_wc(i, j, 0)  = col_wc(i, j, 1)
         wrk3d(i, j, 0)  = wrk3d(i, j, 1)
         wrk3e(i, j, 0)  = wrk3e(i, j, 1)
-        pv = col_wc(i, j, 0); pt = wrk3d(i, j, 0); ps = wrk3e(i, j, 0)
-        do k = 1, nz - 1
-          tv = col_wc(i, j, k); tt = wrk3d(i, j, k); ts = wrk3e(i, j, k)
-          col_wc(i, j, k) = 0.5_rp * tv + 0.25_rp * pv + &
-                        0.25_rp * col_wc(i, j, k + 1) + akv_loc
-          wrk3d(i, j, k) = 0.5_rp * tt + 0.25_rp * pt + &
-                        0.25_rp * wrk3d(i, j, k + 1) + akt_t
-          wrk3e(i, j, k) = 0.5_rp * ts + 0.25_rp * ps + &
-                        0.25_rp * wrk3e(i, j, k + 1) + akt_s
-          pv = tv; pt = tt; ps = ts
-        enddo
+        if (vsm /= 0) then
+          pv = col_wc(i, j, 0); pt = wrk3d(i, j, 0); ps = wrk3e(i, j, 0)
+          do k = 1, nz - 1
+            tv = col_wc(i, j, k); tt = wrk3d(i, j, k); ts = wrk3e(i, j, k)
+            col_wc(i, j, k) = 0.5_rp * tv + 0.25_rp * pv + &
+                          0.25_rp * col_wc(i, j, k + 1) + akv_loc
+            wrk3d(i, j, k) = 0.5_rp * tt + 0.25_rp * pt + &
+                          0.25_rp * wrk3d(i, j, k + 1) + akt_t
+            wrk3e(i, j, k) = 0.5_rp * ts + 0.25_rp * ps + &
+                          0.25_rp * wrk3e(i, j, k + 1) + akt_s
+            pv = tv; pt = tt; ps = ts
+          enddo
+        else
+          ! lmd_vsmooth = F: no smoothing, the background added once.
+          do k = 1, nz - 1
+            col_wc(i, j, k) = col_wc(i, j, k) + akv_loc
+            wrk3d(i, j, k) = wrk3d(i, j, k) + akt_t
+            wrk3e(i, j, k) = wrk3e(i, j, k) + akt_s
+          enddo
+        endif
         col_wc(i, j, nz) = col_wc(i, j, nz) + akv_loc
         wrk3d(i, j, nz) = wrk3d(i, j, nz) + akt_t
         wrk3e(i, j, nz) = wrk3e(i, j, nz) + akt_s
@@ -180,7 +190,7 @@ contains
   subroutine lmd_kpp(tind, old)
     integer(ip), intent(in) :: tind
     logical, intent(in) :: old
-    integer(ip) :: i, j, k, n, nx, ny, nz, tid, n_stp, first, kbls, kbbl, lim, keep, hw, reuse
+    integer(ip) :: i, j, k, n, nx, ny, nz, tid, n_stp, first, kbls, kbbl, lim, keep, hw, reuse, vsm
     logical :: bulk
     real(rp) :: Cg, Vtc, alpha, beta, Bfsfc, zscale, ws, wm, Kern, Vtsq
     real(rp) :: ssgm, z_bl, cff, cff1, cff_up, cff_dn, amp, wmb, wsb, sgmb, swdk
@@ -199,6 +209,7 @@ contains
     tid = tind
     n_stp = nstp
     first = merge(1_ip, 0_ip, is_first_time_step())
+    vsm = merge(1_ip, 0_ip, lmd_vsmooth_on)
     Cg = lmd_Cg()
     Vtc = lmd_Vtc()
     bulk = have_bulk
@@ -597,18 +608,25 @@ contains
             ks = ct_n + akt_s
             pv = cv_n; pt = ct_n; ps = ct_n
           else if (k < nz) then
-            if (k < nz - 1) then
-              nv = cv_n; nt = ct_n; ns = ct_n
+            if (vsm /= 0) then
+              if (k < nz - 1) then
+                nv = cv_n; nt = ct_n; ns = ct_n
+              else
+                nv = cv_c; nt = ct_c; ns = ct_c
+              endif
+              kv = 0.5_rp * cv_c + 0.25_rp * pv + &
+                   0.25_rp * nv + akv_loc
+              kt = 0.5_rp * ct_c + 0.25_rp * pt + &
+                   0.25_rp * nt + akt_t
+              ks = 0.5_rp * ct_c + 0.25_rp * ps + &
+                   0.25_rp * ns + akt_s
+              pv = cv_c; pt = ct_c; ps = ct_c
             else
-              nv = cv_c; nt = ct_c; ns = ct_c
+              ! lmd_vsmooth = F: no smoothing, the background added once
+              kv = cv_c + akv_loc
+              kt = ct_c + akt_t
+              ks = ct_c + akt_s
             endif
-            kv = 0.5_rp * cv_c + 0.25_rp * pv + &
-                 0.25_rp * nv + akv_loc
-            kt = 0.5_rp * ct_c + 0.25_rp * pt + &
-                 0.25_rp * nt + akt_t
-            ks = 0.5_rp * ct_c + 0.25_rp * ps + &
-                 0.25_rp * ns + akt_s
-            pv = cv_c; pt = ct_c; ps = ct_c
           else
             kv = cv_c + akv_loc
             kt = ct_c + akt_t
