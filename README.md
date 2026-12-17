@@ -236,6 +236,16 @@ v0.1.2-beta, bit for bit.
 
 ## Changes after v0.1.3-beta
 
+- `tools/cmp_nc.py` compares values as stored, bit for bit, as its header
+  says: `0.0` and `-0.0`, NaNs with different payloads, and different
+  storage types (float32 against float64, packed against unpacked) now
+  differ instead of reading as bit-identical. A NaN in one file only is
+  counted instead of showing as `max diff 0.000e+00`, and files without an
+  `ocean_time` or `time` dimension, or with different record dimension
+  names, are compared instead of stopping with a `KeyError`.
+  Integer difference magnitudes are computed before conversion to
+  floating point, avoiding false zero differences for large integers.
+  Character arrays report differences without numerical conversion.
 - Namelist (breaking): the GPU model reads UCLA ROMS's 0.17 namelist, with
   its defaults, required groups and keys, and its stops on retired and
   unknown names (`NAMELIST_COMPAT`; template `src/namelist.nml`, kept equal
