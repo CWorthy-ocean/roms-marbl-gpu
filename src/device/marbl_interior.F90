@@ -55,7 +55,8 @@ module marbl_interior_mod
   end type marbl_xpar_t
   type(marbl_xpar_t), save :: px
 #ifdef USE_CUDA
-  type(marbl_par_t), constant :: prd
+  ! public so marbl_tendency_limit_mod reads the tracer indices and parameters of the same table
+  type(marbl_par_t), constant, public :: prd
   type(marbl_xpar_t), constant :: pxd
 #define PR prd
 #define PX pxd
@@ -75,10 +76,34 @@ module marbl_interior_mod
   real(rp), WORK_ATTR allocatable, public :: it_zsatc(:,:), it_zsata(:,:)
   ! forcing: surface shortwave (W/m2)
   real(rp), WORK_ATTR allocatable, public :: it_qsw(:,:)
-  ! optional (tests): tendencies and debug diagnostics kept per level
-  real(rp), WORK_ATTR allocatable, public :: it_tend(:,:,:,:)   ! (i,j,k,m)
+  ! optional (tests, marbl_tendency_limit): tendencies kept per wet column c (wet_i, wet_j)
+  ! and level; debug diagnostics per point and level
+  real(rp), WORK_ATTR allocatable, public :: it_tend(:,:,:)     ! (c,k,m)
   real(rp), WORK_ATTR allocatable, public :: it_diag(:,:,:,:)   ! (i,j,k,ND_IT)
   integer(ip), WORK_ATTR allocatable, public :: it_err(:,:)     ! per column: solver failures
+  ! marbl_tendency_limit 'cell' (level_step with lsave = 2): per level the particle
+  ! fluxes into the level, their remineralization and production, N fixation, denitrification and
+  ! dust remineralization (it_x, indices NXQ below; the slots are listed below), per column the burial terms
+  ! (it_b, indices NBQ below). MARBL's interior diagnostics of those names. Per wet column c.
+  real(rp), WORK_ATTR allocatable, public :: it_x(:,:,:)        ! (c,k,NXQ)
+  real(rp), WORK_ATTR allocatable, public :: it_b(:,:)          ! (c,NBQ)
+  ! it_x: 1-6 POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron _FLUX_IN; 7-12 their *_REMIN
+  ! (POC and POP: the DIC and DOCr, or PO4 and DOPr, parts added); 13 Nfix (total),
+  ! 14 DENITRIF, 15 dust_REMIN; 16-20 POC_PROD, POP_PROD, CaCO3_PROD, CaCO3_ALT_CO2_PROD,
+  ! SiO2_PROD (MARBL stores the same value for CaCO3_ALT_CO2_PROD as for CaCO3_PROD)
+  ! it_b: 1-6 pocToSed, popToSed, calcToSed, calcToSed_ALT_CO2, bsiToSed, pfeToSed;
+  ! 7 ponToSed; 8 SedDenitrif
+  integer(ip), parameter, public :: NXQ = 20, NBQ = 8
+  ! the pools are in the order POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron: it_x(.., IX_FLUX + pool)
+  integer(ip), parameter, public :: IX_FLUX = 0, IX_REMIN = 6
+  integer(ip), parameter, public :: IX_POC_IN = 1, IX_POP_IN = 2, IX_CAC_IN = 3, IX_CACA_IN = 4
+  integer(ip), parameter, public :: IX_SIO_IN = 5, IX_FE_IN = 6
+  integer(ip), parameter, public :: IX_POC_REMIN = 7, IX_POP_REMIN = 8, IX_CAC_REMIN = 9
+  integer(ip), parameter, public :: IX_CACA_REMIN = 10, IX_SIO_REMIN = 11, IX_FE_REMIN = 12
+  integer(ip), parameter, public :: IX_NFIX = 13, IX_DENIT = 14, IX_DUST_REMIN = 15
+  integer(ip), parameter, public :: IX_PROD = 15   ! it_x(.., IX_PROD + pool), pools 1-5 (P_iron has none)
+  integer(ip), parameter, public :: IB_POC = 1, IB_POP = 2, IB_CAC = 3, IB_CACA = 4, IB_SIO = 5, IB_FE = 6
+  integer(ip), parameter, public :: IB_PON = 7, IB_SEDDEN = 8
 
   ! constants (marbl_constants_mod)
   real(rp), parameter :: spd = 86400.0_rp, dps = 1.0_rp / spd, spy = 365.0_rp * spd, yps = 1.0_rp / spy
@@ -96,6 +121,7 @@ module marbl_interior_mod
   end type sink_t
 
   public :: alloc_marbl_interior, free_marbl_interior, set_marbl_par
+  public :: alloc_marbl_tendencies
   public :: marbl_carbonate_compute, marbl_interior_compute
   public :: marbl_zsat_compute
 #ifndef USE_CUDA
@@ -199,7 +225,8 @@ contains
     it_temp = c0; it_h2co3 = c0; it_co3 = c0; it_co3a = c0; it_co3sat = c0; it_co3sata = c0
     it_ph = c0; it_pha = c0; it_qsw = c0; it_err = 0; it_zsatc = c0; it_zsata = c0
     if (keep) then
-      allocate(it_tend(is:ie,js:je,nz,ntr), it_diag(is:ie,js:je,nz,ND_IT))
+      ! it_tend over the wet columns: call after build_wet_list (gpu_state's nwet is 0 before)
+      allocate(it_tend(nwet,nz,ntr), it_diag(is:ie,js:je,nz,ND_IT))
       it_tend = c0; it_diag = c0
     endif
   end subroutine alloc_marbl_interior
@@ -207,8 +234,26 @@ contains
   subroutine free_marbl_interior()
     if (allocated(it_temp)) deallocate(it_temp, it_h2co3, it_co3, it_co3a, it_co3sat, it_co3sata, it_ph, it_pha)
     if (allocated(it_qsw)) deallocate(it_qsw, it_err, it_zsatc, it_zsata)
-    if (allocated(it_tend)) deallocate(it_tend, it_diag)
+    if (allocated(it_tend)) deallocate(it_tend)
+    if (allocated(it_diag)) deallocate(it_diag)
+    if (allocated(it_x)) deallocate(it_x, it_b)
   end subroutine free_marbl_interior
+
+  subroutine alloc_marbl_tendencies(nz, ntr, lcell)
+    ! Storage of marbl_tendency_limit (the mode is not 'none'): the column's
+    ! tendencies in it_tend and, for 'cell', the quantities of it_x and it_b, over the wet
+    ! columns (after build_wet_list).
+    integer(ip), intent(in) :: nz, ntr
+    logical, intent(in) :: lcell
+    if (.not. allocated(it_tend)) then
+      allocate(it_tend(nwet,nz,ntr))
+      it_tend = c0
+    endif
+    if (lcell .and. .not. allocated(it_x)) then
+      allocate(it_x(nwet,nz,NXQ), it_b(nwet,NBQ))
+      it_x = c0; it_b = c0
+    endif
+  end subroutine alloc_marbl_tendencies
 
   !===========================================================================
   ! device helpers
@@ -358,18 +403,24 @@ contains
 
   ! Tendency t of tracer m: applied in place (lapply /= 0: tracer + t*dtm,
   ! the model update) or stored as the tendency itself (lapply = 0, host
-  ! reference path); lsave /= 0 also keeps it in it_tend (tests).
+  ! reference path); lsave /= 0 also keeps it in it_tend(c, kk, m) (tests). lapply = 2
+  ! leaves the tracer alone and only keeps t in it_tend (lsave /= 0): the
+  ! marbl_tendency_limit path, which applies the tendencies after the column.
+  ! lapply = 2 needs lsave /= 0, else the tendency is dropped; marbl_interior_compute only
+  ! launches it with lsave = lstore /= 0.
   DEVICE_ATTR
-  subroutine emit_tend(trv, m, t, dtm, lapply, lsave, i, j, kk)
+  subroutine emit_tend(trv, m, t, dtm, lapply, lsave, c, kk)
     real(TRK), intent(inout) :: trv(NTRMAX)
-    integer(ip), intent(in) :: m, lapply, lsave, i, j, kk
+    integer(ip), intent(in) :: m, lapply, lsave, c, kk
     real(rp), intent(in) :: t, dtm
-    if (lapply /= 0) then
+    if (lapply == 2) then
+      ! store only (see above)
+    else if (lapply /= 0) then
       trv(m) = real(real(trv(m), rp) + t * dtm, TRK)
     else
       trv(m) = real(t, TRK)
     endif
-    if (lsave /= 0) it_tend(i, j, kk, m) = t
+    if (lsave /= 0) it_tend(c, kk, m) = t
   end subroutine emit_tend
 
   !===========================================================================
@@ -384,8 +435,8 @@ contains
   !===========================================================================
   DEVICE_ATTR
   subroutine level_step(k, kmt, dz, dz1, zw, zt, tins, h2co3, co3, co3a, co3sat, dust_flux, &
-                        trv, st, dtm, lapply, dg, ldg, lsave, i, j, kk)
-    integer(ip), intent(in) :: k, kmt, lapply, ldg, lsave, i, j, kk
+                        trv, st, dtm, lapply, dg, ldg, lsave, c, kk)
+    integer(ip), intent(in) :: k, kmt, lapply, ldg, lsave, c, kk
     real(rp), intent(in) :: dz, dz1, zw, zt, tins, h2co3, co3, co3a, co3sat, dust_flux, dtm
     real(TRK), intent(inout) :: trv(NTRMAX)
     type(sink_t), intent(inout) :: st
@@ -856,7 +907,7 @@ contains
       s_zgdic = s_zgdic + zoo_graze_dic(n)
     enddo
     do n = 1, NZOO
-      call emit_tend(trv, (PR%z_c(n)), x_graze_zoo(n) - zoo_graze(n) - zoo_loss(n), dtm, lapply, lsave, i, j, kk)
+      call emit_tend(trv, (PR%z_c(n)), x_graze_zoo(n) - zoo_graze(n) - zoo_loss(n), dtm, lapply, lsave, c, kk)
     enddo
 
     !--- particle class constants (set_surface_particulate_terms)
@@ -909,15 +960,15 @@ contains
       remaining_P_dop(n) = PR%f_toDOP * remaining_P
       remaining_P_dip(n) = (c1 - PR%f_toDOP) * remaining_P
       auto_sum = auto_graze(n) + auto_loss(n) + auto_agg(n)
-      call emit_tend(trv, (PR%a_c(n)), photoC(n) - auto_sum, dtm, lapply, lsave, i, j, kk)
+      call emit_tend(trv, (PR%a_c(n)), photoC(n) - auto_sum, dtm, lapply, lsave, c, kk)
       if (PR%a_p(n) > 0) &
-        call emit_tend(trv, (PR%a_p(n)), PO4_V(n) + DOP_V(n) - Qp(n) * auto_sum, dtm, lapply, lsave, i, j, kk)
-      call emit_tend(trv, (PR%a_chl(n)), photoacc(n) - thetaC(n) * auto_sum, dtm, lapply, lsave, i, j, kk)
-      call emit_tend(trv, (PR%a_fe(n)), photoFe(n) - Qfe(n) * auto_sum, dtm, lapply, lsave, i, j, kk)
+        call emit_tend(trv, (PR%a_p(n)), PO4_V(n) + DOP_V(n) - Qp(n) * auto_sum, dtm, lapply, lsave, c, kk)
+      call emit_tend(trv, (PR%a_chl(n)), photoacc(n) - thetaC(n) * auto_sum, dtm, lapply, lsave, c, kk)
+      call emit_tend(trv, (PR%a_fe(n)), photoFe(n) - Qfe(n) * auto_sum, dtm, lapply, lsave, c, kk)
       if (PR%a_si(n) > 0) &
-        call emit_tend(trv, (PR%a_si(n)), photoSi(n) - Qsi(n) * auto_sum, dtm, lapply, lsave, i, j, kk)
+        call emit_tend(trv, (PR%a_si(n)), photoSi(n) - Qsi(n) * auto_sum, dtm, lapply, lsave, c, kk)
       if (PR%a_caco3(n) > 0) &
-        call emit_tend(trv, (PR%a_caco3(n)), CaCO3_form(n) - QCaCO3(n) * auto_sum, dtm, lapply, lsave, i, j, kk)
+        call emit_tend(trv, (PR%a_caco3(n)), CaCO3_form(n) - QCaCO3(n) * auto_sum, dtm, lapply, lsave, c, kk)
       s_agdoc = s_agdoc + auto_graze_doc(n)
       s_rpdop = s_rpdop + remaining_P_dop(n)
       s_agpoc = s_agpoc + auto_graze_poc(n)
@@ -1210,23 +1261,23 @@ contains
                      / PR%Remin_D_C_O2 + (c2 * nitrif))
     t_o2 = o2_production - o2_consumption
 
-    call emit_tend(trv, (PR%no3), t_no3, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%nh4), t_nh4, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%fe), t_fe, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%lig), t_lig, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%sio3), t_sio3, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%po4), t_po4, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%doc), t_doc, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%docr), t_docr, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%don), t_don, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%donr), t_donr, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%dop), t_dop, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%dopr), t_dopr, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%dic), t_dic, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%dica), t_dica, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%alk), t_alk, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%alka), t_alka, dtm, lapply, lsave, i, j, kk)
-    call emit_tend(trv, (PR%o2), t_o2, dtm, lapply, lsave, i, j, kk)
+    call emit_tend(trv, (PR%no3), t_no3, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%nh4), t_nh4, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%fe), t_fe, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%lig), t_lig, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%sio3), t_sio3, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%po4), t_po4, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%doc), t_doc, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%docr), t_docr, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%don), t_don, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%donr), t_donr, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%dop), t_dop, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%dopr), t_dopr, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%dic), t_dic, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%dica), t_dica, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%alk), t_alk, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%alka), t_alka, dtm, lapply, lsave, c, kk)
+    call emit_tend(trv, (PR%o2), t_o2, dtm, lapply, lsave, c, kk)
 
     !--- diagnostics (tests; dg(14) is filled by the caller)
     if (ldg /= 0) then
@@ -1248,6 +1299,47 @@ contains
       dg(13) = co3sat
       dg(15) = DOC_prod
       dg(16) = POC_prod
+    endif
+
+    !--- marbl_tendency_limit 'cell' (lsave = 2): the diagnostics of the same names the CPU's
+    ! tl_cell_scale reads. FLUX_IN is the flux into the level (st before the
+    ! update below); REMIN as MARBL's store_diagnostics_particulates stores it; the burial terms
+    ! are the bottom level's.
+    if (lsave == 2) then
+      it_x(c, kk, IX_POC_IN) = st%poc_s + st%poc_h
+      it_x(c, kk, IX_POP_IN) = st%pop_s + st%pop_h
+      it_x(c, kk, IX_CAC_IN) = st%cac_s + st%cac_h
+      it_x(c, kk, IX_CACA_IN) = st%caca_s + st%caca_h
+      it_x(c, kk, IX_SIO_IN) = st%sio_s + st%sio_h
+      it_x(c, kk, IX_FE_IN) = st%fe_s + st%fe_h
+      ! the two-part sums are kept to match the CPU's POC_REMIN_DIC + POC_REMIN_DOCr rounding
+      it_x(c, kk, IX_POC_REMIN) = poc_remin * (c1 - PR%POCremin_refract) + poc_remin * PR%POCremin_refract
+      it_x(c, kk, IX_POP_REMIN) = pop_remin * (c1 - PR%POPremin_refract) + pop_remin * PR%POPremin_refract
+      it_x(c, kk, IX_CAC_REMIN) = cac_remin
+      it_x(c, kk, IX_CACA_REMIN) = caca_remin
+      it_x(c, kk, IX_SIO_REMIN) = sio_remin
+      it_x(c, kk, IX_FE_REMIN) = fe_remin
+      ! MARBL's total Nfix: the autotrophs' terms summed in PFT order
+      it_x(c, kk, IX_NFIX) = c0
+      do n = 1, NAUTO
+        if (PR%a_nfixer(n) /= 0) it_x(c, kk, IX_NFIX) = it_x(c, kk, IX_NFIX) + Nfix(n)
+      enddo
+      it_x(c, kk, IX_DENIT) = denitrif
+      it_x(c, kk, IX_DUST_REMIN) = dst_remin
+      ! the *_PROD diagnostics: MARBL's POC%prod, POP%prod (after its clamp at zero), P_CaCO3%prod,
+      ! P_CaCO3_ALT_CO2%prod (= P_CaCO3%prod) and P_SiO2%prod
+      it_x(c, kk, IX_PROD + 1) = POC_prod
+      it_x(c, kk, IX_PROD + 2) = POP_prod
+      it_x(c, kk, IX_PROD + 3) = cac_prod
+      it_x(c, kk, IX_PROD + 4) = cac_prod
+      it_x(c, kk, IX_PROD + 5) = sio_prod
+      if (k == kmt) then
+        it_b(c, IB_POC) = poc_sed; it_b(c, IB_POP) = pop_sed
+        it_b(c, IB_CAC) = cac_sed; it_b(c, IB_CACA) = caca_sed
+        it_b(c, IB_SIO) = sio_sed; it_b(c, IB_FE) = fe_sed
+        it_b(c, IB_PON) = PON_sed_loss
+        it_b(c, IB_SEDDEN) = sed_denitrif * dz
+      endif
     endif
 
     !--- state for the next level
@@ -1391,15 +1483,17 @@ contains
       ! the level's tracers are read and updated in place (tr + tend*dtm)
       ! inside level_step; ldg also keeps the tendencies (it_tend)
       call level_step(k, nz, dz, dz1, zw, zt, tins, h2co3, co3, co3a, co3sat, dust_flux, &
-                      tr(1, c, kk, slot), st, dtm, lapply, dg, l0, l0, i, j, kk)
+                      tr(1, c, kk, slot), st, dtm, lapply, dg, l0, l0, c, kk)
     enddo
   end subroutine interior_kernel
 
-  ! the same with the test outputs (it_tend, it_diag)
+  ! the same with the test outputs (it_tend, it_diag), and with the marbl_tendency_limit path:
+  ! lapply = 2 (tracers left alone) with lsave = 1 or 2 keeps each level's tendencies (and
+  ! with 2 the quantities of 'cell') for marbl_tendency_limit_mod; the tests use lapply = 1
   attributes(global) launch_bounds(128, 2) &
   subroutine interior_kernel_dbg(ntr, nz, slot, nslot, nts, is, ie, js, je, nx, ny, nwet, wet_i, wet_j, dtm, ldg, &
-                             tr, ncl, ts, z_r, z_w, Hz, mask, dust)
-    integer(ip), value :: ntr, nz, slot, nslot, nts, is, ie, js, je, nx, ny, ldg
+                             lapply, lsave, tr, ncl, ts, z_r, z_w, Hz, mask, dust)
+    integer(ip), value :: ntr, nz, slot, nslot, nts, is, ie, js, je, nx, ny, ldg, lapply, lsave
     integer(ip), value :: nwet
     integer(ip), device, intent(in) :: wet_i(*), wet_j(*)
     integer(ip) :: c
@@ -1409,7 +1503,7 @@ contains
     real(rp), device, intent(in) :: ts(is:ie, js:je, nz, nslot, nts)
     real(rp), device, intent(in) :: z_r(is:ie, js:je, nz), z_w(is:ie, js:je, 0:nz), Hz(is:ie, js:je, nz)
     real(rp), device, intent(in) :: mask(is:ie, js:je), dust(is:ie, js:je)
-    integer(ip) :: i, j, k, kk, m, lapply
+    integer(ip) :: i, j, k, kk, m
     real(rp) :: dz, dz1, zw, zt, tins, h2co3, co3, co3a, co3sat, dust_flux, dst_rho
     real(rp) :: dg(ND_IT)
     type(sink_t) :: st
@@ -1432,7 +1526,6 @@ contains
     dst_rho = dst_rho * PR%nmol2mol_prefix * PR%mass2g
     st%qa_dust_def = dst_rho * (st%dst_s + st%dst_h)
     dz1 = Hz(i, j, nz)
-    lapply = 1
     do k = 1, nz
       kk = nz - k + 1
       dz = Hz(i, j, kk)
@@ -1441,9 +1534,9 @@ contains
       tins = it_temp(i, j, kk)
       h2co3 = it_h2co3(i, j, kk); co3 = it_co3(i, j, kk); co3a = it_co3a(i, j, kk); co3sat = it_co3sat(i, j, kk)
       ! the level's tracers are read and updated in place (tr + tend*dtm)
-      ! inside level_step; ldg also keeps the tendencies (it_tend)
+      ! inside level_step (lapply = 1); lsave keeps the tendencies (it_tend)
       call level_step(k, nz, dz, dz1, zw, zt, tins, h2co3, co3, co3a, co3sat, dust_flux, &
-                      tr(1, c, kk, slot), st, dtm, lapply, dg, ldg, ldg, i, j, kk)
+                      tr(1, c, kk, slot), st, dtm, lapply, dg, ldg, lsave, c, kk)
       if (ldg /= 0) then
         dg(14) = it_ph(i, j, kk)
         do m = 1, ND_IT
@@ -1452,6 +1545,7 @@ contains
       endif
     enddo
   end subroutine interior_kernel_dbg
+
 #endif
 
 
@@ -1515,7 +1609,7 @@ contains
       enddo
       ! lapply = 0: level_step returns the tendencies in trk
       call level_step(k, nz, dz(k), dz(1), zw(k), zt(k), tins(k), h2co3(k), co3(k), co3a(k), csat(k), dust, &
-                      trk, sk, dtm0, lapply, dg, ldg, lsave, 1_ip, 1_ip, k)
+                      trk, sk, dtm0, lapply, dg, ldg, lsave, 1_ip, k)
       do m = 1, PR%ntr
         tend(m, k) = trk(m)
       enddo
@@ -1546,7 +1640,7 @@ contains
 #endif
   end subroutine marbl_carbonate_compute
 
-  subroutine marbl_interior_compute(ntr, nz, slot, nslot, tr, nts, ts, z_r, z_w, Hz, mask, dust, dtm, keep)
+  subroutine marbl_interior_compute(ntr, nz, slot, nslot, tr, nts, ts, z_r, z_w, Hz, mask, dust, dtm, keep, lstore)
     integer(ip), intent(in) :: ntr, nz, slot, nslot, nts
     real(pp), WORK_ATTR intent(inout) :: tr(ntr, 0:ntpcol, nz, nslot)
     real(rp), WORK_ATTR intent(in) :: ts(decomp%is:decomp%ie, decomp%js:decomp%je, nz, nslot, nts)
@@ -1557,17 +1651,28 @@ contains
     real(rp), WORK_ATTR intent(in) :: dust(decomp%is:decomp%ie, decomp%js:decomp%je)
     real(rp), intent(in) :: dtm
     logical, intent(in) :: keep
+    ! marbl_tendency_limit: 1 keeps each level's tendencies (it_tend) and leaves the tracers to
+    ! marbl_tendency_limit_mod, 2 also the quantities of 'cell' (it_x, it_b); absent or 0: the
+    ! tendencies are applied in place
+    integer(ip), intent(in), optional :: lstore
 #ifdef USE_CUDA
     type(dim3) :: grid, block
-    integer(ip) :: ldg
+    integer(ip) :: ldg, ls
     ldg = 0
     if (keep .and. allocated(it_tend)) ldg = 1
+    ls = 0
+    if (present(lstore)) ls = lstore
     block = dim3(128, 1, 1)
     grid = dim3((nwet + 127) / 128, 1, 1)
-    if (ldg /= 0) then
+    if (ls /= 0) then
+      ! marbl_tendency_limit: lapply = 2 always comes with lsave = ls /= 0 (emit_tend)
+      call interior_kernel_dbg<<<grid, block, 0, work_stream>>>(ntr, nz, slot, nslot, nts, &
+           decomp%is, decomp%ie, decomp%js, decomp%je, decomp%nx, decomp%ny, nwet, wet_i, wet_j, dtm, 0_ip, &
+           2_ip, ls, tr, ntpcol, ts, z_r, z_w, Hz, mask, dust)
+    else if (ldg /= 0) then
       call interior_kernel_dbg<<<grid, block, 0, work_stream>>>(ntr, nz, slot, nslot, nts, &
            decomp%is, decomp%ie, decomp%js, decomp%je, decomp%nx, decomp%ny, nwet, wet_i, wet_j, dtm, ldg, &
-           tr, ntpcol, ts, z_r, z_w, Hz, mask, dust)
+           1_ip, ldg, tr, ntpcol, ts, z_r, z_w, Hz, mask, dust)
     else
       call interior_kernel<<<grid, block, 0, work_stream>>>(ntr, nz, slot, nslot, nts, &
            decomp%is, decomp%ie, decomp%js, decomp%je, decomp%nx, decomp%ny, nwet, wet_i, wet_j, dtm, ldg, &

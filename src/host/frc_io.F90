@@ -154,6 +154,9 @@ module frc_io
   ! &surf_frc_settings surf_frc_type, as UCLA ROMS: 'bulk' (the default), 'flux' or 'none' (no
   ! surface fluxes). It alone decides; the variables it needs must be in the forcing files.
   character(len=8) :: surf_frc_type = 'bulk'
+  ! &surf_frc_settings bulk_tair_height, bulk_qair_height: heights (m) above the sea surface of the
+  ! input air temperature and humidity (UCLA ROMS bulk_frc.F90); the wind is at 10 m
+  real(rp) :: bulk_tair_height = 2.0_rp, bulk_qair_height = 2.0_rp
   real(rp), parameter :: rate_unset = -9.99e30_rp       ! a restoring rate left out of the namelist
   real(rp), public :: dsssdt = rate_unset, dsstdt = rate_unset, dcdt = rate_unset
   real(rp)         :: dsssdt_ms = 0.0_rp, dsstdt_ms = 0.0_rp, dcdt_ms = 0.0_rp   ! piston velocities, m/s
@@ -181,15 +184,18 @@ contains
     integer :: ios, i
     character(len=512) :: msg
     character(len=512) :: frcfiles(max_frc)
+    character(len=10) :: hstr
     logical :: interp_bulk_frc
     namelist /forcing_files/ frcfiles
-    namelist /surf_frc_settings/ surf_frc_type, interp_flux_frc, interp_bulk_frc, check_bulk_frc_units
+    namelist /surf_frc_settings/ surf_frc_type, interp_flux_frc, interp_bulk_frc, check_bulk_frc_units, &
+                                bulk_tair_height, bulk_qair_height
     namelist /surface_restoring_settings/ restore_sss, dsssdt, restore_sst, dsstdt, restore_dic_alk, dcdt
 
     frcfiles = ''
     surf_frc_type = 'bulk'
     interp_bulk_frc = .false.; check_bulk_frc_units = .false.
     interp_flux_frc = .false.
+    bulk_tair_height = 2.0_rp; bulk_qair_height = 2.0_rp
     rewind(unit)
     read(unit, nml=forcing_files, iostat=ios, iomsg=msg)
     call nml_stop(ios, msg, 'FORCING_FILES')
@@ -203,6 +209,21 @@ contains
       write(*,'(3a)') "SURF_FRC_SETTINGS: surf_frc_type = '", trim(surf_frc_type), "' is not a choice: use 'bulk', 'flux' or 'none'"
       error stop 'read_forcing_namelist'
     endif
+    ! UCLA ROMS bulk_frc.F90 read_nml_surf_frc
+    ! Catches unit slips (cm for m); the NaN-safe form stops on NaN too
+    if (.not. (bulk_tair_height >= 0.5_rp .and. bulk_tair_height <= 100.0_rp)) then
+      write(hstr,'(F10.2)') bulk_tair_height
+      write(*,'(a)') 'SURF_FRC_SETTINGS bulk_tair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      error stop 'read_forcing_namelist: bulk heights'
+    endif
+    if (.not. (bulk_qair_height >= 0.5_rp .and. bulk_qair_height <= 100.0_rp)) then
+      write(hstr,'(F10.2)') bulk_qair_height
+      write(*,'(a)') 'SURF_FRC_SETTINGS bulk_qair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      error stop 'read_forcing_namelist: bulk heights'
+    endif
+    if (comm_rank() == 0 .and. surf_frc_type == 'bulk') write(*,'(1x,A,2(1x,F0.2))') &
+      'SURF_FRC_SETTINGS: bulk_tair_height, bulk_qair_height (m) =', &
+      bulk_tair_height, bulk_qair_height
     ! Optional group (absent: no restoring term is on), read whenever present; a rate is
     ! required, and converted, only when its switch is on (UCLA ROMS surf_flux.F90).
     restore_sss = .false.; restore_sst = .false.; restore_dic_alk = .false.
@@ -425,7 +446,8 @@ contains
       if (restore_sss) call fill_r(s_sss, tneed, sss)
       if (restore_sst) call fill_r(s_sst, tneed, sst)
       call calc_bulk_coare(uwnd, vwnd, tair, qair, prate, lwrad_in, restore_sss, dsssdt_ms, sss, &
-                           restore_sst, dsstdt_ms, sst)
+                           restore_sst, dsstdt_ms, sst, &
+                           bulk_tair_height, bulk_qair_height)
       if (check_bulk_frc_units) then      ! once, after the first step's bulk fluxes, as the CPU
         if (comm_rank() == 0) write(*,'(a)') 'Checking Bulk force units'
         call bulk_units_check(s_qair, 'kg/kg')

@@ -192,6 +192,12 @@
 # in the file of the record read last; otherwise the run stops. No effect
 # with flux forcing.
 #
+# &surf_frc_settings bulk_tair_height, bulk_qair_height (after v0.1.3-beta;
+# UCLA ROMS PR #570): the heights (m, default 2, must be between 0.5 and 100,
+# else the run stops) of the input air temperature and humidity in the COARE
+# bulk formulae. The wind is fixed at 10 m. Unused without bulk forcing, but
+# still checked, as in UCLA ROMS.
+#
 # Passive tracers in history files: &ts_output_settings wrt_passive (default
 # .true.), as UCLA ROMS after 0.16.0, puts the generic passive and CDR_LITE
 # tracers in _his. It replaces write_passive in the GPU-only group
@@ -221,6 +227,18 @@
 # A variable that is on and in no file stops the run; so do dust and iron,
 # which have no switch. interp_bgc_frc is in the same group (read, not used;
 # see half-resolution forcing below).
+#
+# MARBL tendency limit: marbl_tendency_limit in &marbl_biogeochemistry_settings
+# ('none', 'count' or 'cell'; default 'none') is implemented as in UCLA ROMS PR 569
+# (head be6e40e3), with the same log lines (src/device/marbl_tendency_limit.F90); the
+# export, burial and pass-down lines of 'cell' print only with code_check_mode in
+# &time_stepping, as on the CPU. 'column' (an earlier value of that PR) stops with
+# the CPU's message. Differences: the conservation error sums are formed per cell, not
+# per column, so they agree with the CPU's to roundoff only. 'cell' with MARBL's carbon
+# isotope tracers (ciso_on in the MARBL settings file) stops at start-up, but not
+# through this key: the GPU has no ciso tracers and stops for every mode, with
+# "marbl_gpu_setup_tracers: nt_bgc /= MARBL tracers" while nt_bgc is the base 32,
+# and with "marbl_host_fill_par: raise MA/MZ/MP/NTRMAX" if nt_bgc is raised.
 #
 # BGC output: &bgc_settings wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his and
 # wrt_bgc_dia_avg (default .false.) write _bgc, _bgc_avg, _bgc_dia and
