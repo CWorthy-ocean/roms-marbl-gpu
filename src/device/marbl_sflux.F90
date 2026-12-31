@@ -41,7 +41,7 @@ module marbl_sflux_mod
   ! MARBL constants (marbl_constants_mod, marbl_co2calc_mod)
   real(rp), parameter :: T0_Kelvin = 273.15_rp
   real(rp), parameter :: xacc = 1.0e-10_rp
-  integer,  parameter :: max_bracket_grow_it = 3
+  integer,  parameter :: max_bracket_grow_it = 10
   integer,  parameter :: maxit = 100
   real(rp), parameter :: salt_min = 0.1_rp
   real(rp), parameter :: dic_min = salt_min / 35.0_rp * 1944.0_rp
